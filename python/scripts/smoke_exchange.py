@@ -10,6 +10,7 @@ import numpy as np
 import torch
 
 from flybrain.env import FakeFlyEnv
+from flybrain.phase9 import MOTOR_GOAL_DIM
 from flybrain.policy import ActorCriticPolicy
 from flybrain.training.rewards import HomeostaticRewardConfig, compute_total_reward
 
@@ -17,7 +18,8 @@ from flybrain.training.rewards import HomeostaticRewardConfig, compute_total_rew
 def main() -> None:
     env = FakeFlyEnv()
     obs, info = env.reset(seed=0)
-    policy = ActorCriticPolicy(latent_dim=obs.shape[0], action_dim=env.action_space.shape[0])
+    action_dim = int(env.action_space.shape[0])
+    policy = ActorCriticPolicy(latent_dim=obs.shape[0], action_dim=action_dim)
     latent = torch.as_tensor(obs, dtype=torch.float32).unsqueeze(0)
     action, _, _ = policy.act(latent, deterministic=True)
     action_np = action.squeeze(0).detach().cpu().numpy()
@@ -38,7 +40,8 @@ def main() -> None:
     print(f"env_reward={reward:.4f} homeostatic_reward={total:.4f}")
     print(f"terminated={terminated} truncated={truncated} seed={info['seed']}")
     assert obs.shape == next_obs.shape
-    assert action_np.shape == (5,)
+    assert action_dim == MOTOR_GOAL_DIM
+    assert action_np.shape == (MOTOR_GOAL_DIM,)
     assert np.isfinite(reward)
 
 
