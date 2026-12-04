@@ -78,6 +78,10 @@ class GroundedPhraseConfig:
     sentence_match_combined_min: float = 0.55
     sentence_cooldown_steps: int = 80
     sentence_min_confidence: float = 0.35
+    # On phrase/sentence recall: speak with hard bias to those tokens (skip novelty gate).
+    phrase_recall_speak: bool = True
+    phrase_recall_speak_cooldown_steps: int = 48
+    phrase_recall_speak_max_survival_risk: float = 0.55
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> GroundedPhraseConfig:

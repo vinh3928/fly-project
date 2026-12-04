@@ -23,8 +23,9 @@ Optional Unity ML-Agents bridge (prefer the repo script so Python 3.10 pins matc
 | Module | Role |
 | --- | --- |
 | `flybrain.pipeline` | Live mind loop (sync / async Architecture B) |
-| `flybrain.thinking` | Composer, two-layer future, route_home, stimulus interrupt, devil’s advocate |
-| `flybrain.memory` | pgvector STM, Neo4j place graph + L1/L2 cache |
+| `flybrain.thinking` | Composer, two-layer future, route_home, stimulus interrupt, devil’s advocate, visual thinker (mock VL by default), phrase labeler, sentence composer |
+| `flybrain.memory` | pgvector STM; Neo4j place / skill / speech cortices; grounded phrases + sentences |
+| `flybrain.speech` | Articulatory babble, mouth executor, phoneme→letter table |
 | `flybrain.motor` | Motor layer (heuristic tracker / optional policy net) |
 | `flybrain.curiosity` | Novelty, curiosity drive, boredom / blocked escape |
 | `flybrain.encoders` | Vision / body / chemical / internal encoders |
@@ -33,9 +34,15 @@ Optional Unity ML-Agents bridge (prefer the repo script so Python 3.10 pins matc
 | `flybrain.replay` | Transition replay buffer |
 | `flybrain.training` | Training loops and checkpointing |
 | `flybrain.benchmark` | Phase 0–8 deterministic fake-env scoreboard |
-| `flybrain.debug` | Unity SideChannels (route path, mind log) |
+| `flybrain.debug` | Unity SideChannels (route path, mind log, speech ear/mouth/status) |
 
 Fake envs: `env.py`, `env_visual_nav`, `env_food_search`, `env_explore`, `env_locomotion`.
+
+**Speech / grounding** (see repo README + `docs/architecture.md`):
+
+- `speech_cortex` — hear + articulatory babble → alphabet / `Word.weight` on Bolt `7689`
+- `phrase_grounding` — eye + sound + utter → `(:GroundedPhrase)` / `(:GroundedSentence)` on skill Bolt `7688`
+- Config: `configs/mind.yaml` (`speech_cortex`, `phrase_grounding`)
 
 ## Smoke / live mind
 

@@ -5,13 +5,20 @@ using UnityEngine;
 namespace FlySimulation.Fly.DebugViz
 {
     /// <summary>
-    /// Binds ears + mouth to the speech SideChannel and pushes audio each FixedUpdate.
+    /// Binds ears + mouth to the speech SideChannel.
+    /// Ear features are throttled — not every 200 Hz FixedUpdate.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class SpeechAudioBridge : MonoBehaviour
     {
+        // Match ~20 Hz decisions when FixedUpdate is 200 Hz (period 10).
+        public const int DefaultSendEveryFixed = 10;
+
         [SerializeField] private FlyAudioCapture ears;
         [SerializeField] private FlyMouthActuator mouth;
+        [SerializeField] private int sendEveryFixed = DefaultSendEveryFixed;
+
+        private int _fixedTicks;
 
 #if UNITY_MLAGENTS
         private SpeechDebugChannel _channel;
@@ -54,6 +61,13 @@ namespace FlySimulation.Fly.DebugViz
         private void FixedUpdate()
         {
 #if UNITY_MLAGENTS
+            _fixedTicks++;
+            int every = Mathf.Max(1, sendEveryFixed);
+            if (_fixedTicks % every != 0)
+            {
+                return;
+            }
+
             _channel?.SendAudioFeatures();
 #endif
         }

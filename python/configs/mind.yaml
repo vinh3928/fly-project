@@ -98,6 +98,10 @@ phrase_grounding:
   sentence_match_combined_min: 0.55
   sentence_cooldown_steps: 80
   sentence_min_confidence: 0.35
+  # Look/hear recall → mouth: hard-bias babble to phrase tokens (skip novelty gate).
+  phrase_recall_speak: true
+  phrase_recall_speak_cooldown_steps: 48
+  phrase_recall_speak_max_survival_risk: 0.55
 
 # Speech cortex: listen (Unity audio bands) + articulatory babble → alphabet + eye image.
 # Separate Neo4j CE instance (7689). No ML speech model — deterministic phoneme/letter table.
@@ -166,7 +170,7 @@ llm:
   timeout_seconds: 20
   max_tokens: 120 # enough for the full JSON proposal without truncation
   temperature: 0.3
-  keep_alive: "10m" # keep model warm between mind ticks
+  keep_alive: "5m" # keep llama warm; pair with OLLAMA_MAX_LOADED_MODELS=2
   # When true, use the heuristic devil's advocate without HTTP (tests / offline).
   mock: false
   # Critique is requested every mind tick, so refresh off-thread and reuse the
@@ -323,16 +327,25 @@ route_home:
   commit_escape_ticks: 2 # soft-steer after max yaw with no hop progress
   commit_escape_turn: 0.55 # below pivot_turn so escape keeps forward
   deg_per_unit_turn: 90 # mind_interval≈20; use ~183 if mind_interval is 40
-  bookmark_sugar_smell: 0.25 # bookmark enclosed puddle/place only (not outdoor plume)
+  bookmark_sugar_smell: 0.25 # bookmark food home when smell ≥ this (enclosed or plume)
+  bookmark_plume_home: true # permanent home at outdoor/odor_plume sugar_smell peaks
+  chamber_fallback: false # hungry path targets food memory, not the chamber box
   trail_plume_home: true # reverse-path to session outdoor/odor_plume smell peaks
   trail_plume_smell_min: 0.25 # ignore weak outdoor smell when picking plume trail
-  max_opening_for_home: 0.4 # reject meadow/tunnel-mouth views as food/chamber home
+  max_opening_for_home: 0.4 # reject meadow/tunnel-mouth views as enclosed food home
   # Steer toward next place's Unity world_xyz as a checkpoint (falls back to edge
   # turn if unmapped). Arriving within world_arrive_m advances even if place-id
   # rematch minted a new outdoor node (keeps hops from climbing forever).
   world_steer: true
   world_steer_gain: 1.0
-  world_arrive_m: 0.08
+  world_arrive_m: 0.15 # was 0.08 — outdoor rematch often orbited just outside
+  # Hop stall / meadow orbit: soft-arrive or crawl-escape, then drop locked home.
+  orbit_stall_ticks: 12
+  orbit_force_arrive_m: 0.32
+  orbit_escape_ticks: 6
+  orbit_escape_forward: 0.55
+  orbit_escape_turn: 0.35
+  orbit_clear_after: 2
   # Session smell trail: when hungry, reverse-path to last strong enclosed smell;
   # rising smell blends antenna bearing; walls outside steer toward openings.
   trail_max: 64
@@ -350,12 +363,18 @@ route_home:
   prefer_first_food: true
   # No home / unreachable / missing edge → body spins 360° in 20° steps;
   # Unity yaws the thorax and keeps the head leading ~one step.
+  # Caps after one revolution (or wall-pressed) into a crawl escape so it
+  # cannot spin forever when the next graph edge forgot its turn.
   landmark_scan: true
   scan_step_degrees: 20
   scan_span_degrees: 360
   scan_turn: 0.12
   scan_landmark_opening: 0.35
   scan_landmark_novelty: 0.25
+  scan_max_degrees: 360
+  scan_escape_forward: 0.35
+  scan_escape_turn: 0.55
+  scan_escape_ticks: 8
 
 sugar_search:
   enabled: true
@@ -428,15 +447,16 @@ visual_novelty:
 # Novelty-triggered vision-LLM "thinking mode": when the eyes see something
 # novel during low cognitive load, stop to think against a LOCAL vision LLM
 # (Ollama, not OpenAI). Runs off the hot path so the motor keeps ticking.
-#   Recommended models:  qwen2.5vl:7b (best), qwen2.5vl:3b / moondream (light).
-#   Enable Ollama:  set enabled: true, mock: false, and run `ollama pull qwen2.5vl:7b`.
+#   Currently: mock: true (offline heuristic; no Ollama VL call).
+#   Live Ollama: set mock: false, pull qwen2.5vl:7b (or 3b / moondream).
 visual_thinking:
-  enabled: true # novelty → low-load vision-LLM think via Ollama
-  mock: false # false = call Ollama; true = offline heuristic
+  enabled: true # novelty → low-load vision think (mock heuristic unless mock: false)
+  mock: true # true = offline heuristic (default for now); false = call Ollama VL
   base_url: "http://127.0.0.1:11434/v1"
   model: "qwen2.5vl:7b"
   api_key: "ollama" # Ollama ignores it; the OpenAI-style client sends one
-  timeout_seconds: 30
+  timeout_seconds: 300 # 5 min: cold-load + VL swap can exceed 30s
+  keep_alive: "5m" # keep qwen VL warm alongside llama (needs MAX_LOADED_MODELS>=2)
   # Gating: only "stop to think" when safe and worthwhile.
   min_visual_novelty: 0.45
   require_new_stimulus: false

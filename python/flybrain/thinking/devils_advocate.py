@@ -128,7 +128,7 @@ class OpenAiCompatibleClient:
         timeout_seconds: float = 30.0,
         max_tokens: int = 80,
         temperature: float = 0.3,
-        keep_alive: str | None = "10m",
+        keep_alive: str | None = "5m",
     ) -> None:
         self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
         self.base_url = (

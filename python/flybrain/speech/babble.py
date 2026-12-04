@@ -236,25 +236,61 @@ def _steps_random(rng: np.random.Generator, config: SpeechBabbleConfig) -> list[
     return steps
 
 
+def speak_targets_from_phrase(phrase: str) -> list[tuple[str, float]]:
+    """Turn a grounded phrase/sentence into babble word targets.
+
+    Prefers the concatenated letter form (``soft noise`` → ``softnoise``) so
+    multi-word labels still drive one mouth sequence; also keeps tokens.
+    """
+    raw = " ".join(str(phrase or "").lower().split())
+    if not raw:
+        return []
+    tokens = [t for t in raw.split() if any(ch.isalpha() for ch in t)]
+    joined = "".join(ch for ch in raw if ch.isalpha())
+    out: list[tuple[str, float]] = []
+    if joined:
+        out.append((joined, 1.5))
+    for tok in tokens:
+        word = "".join(ch for ch in tok if ch.isalpha())
+        if word and word != joined:
+            out.append((word, 1.0))
+    return out
+
+
 def sample_babble_utterance(
     rng: np.random.Generator,
     *,
     config: SpeechBabbleConfig | None = None,
     word_weights: Sequence[tuple[str, float]] | None = None,
+    force_words: Sequence[str] | Sequence[tuple[str, float]] | None = None,
 ) -> tuple[str, list[BabbleStep], list[str]]:
     """Return (anonymous_name, steps, tags).
 
-    When ``word_weights`` has positive entries, sample a target word with
-    probability proportional to weight (unless ``word_bias_explore`` fires),
-    then drive articulatory primitives from that word's letters.
+    When ``force_words`` is set, always drive the mouth from those targets
+    (no explore escape) — used for phrase-recall speech. Otherwise, when
+    ``word_weights`` has positive entries, sample a target word with
+    probability proportional to weight (unless ``word_bias_explore`` fires).
     """
     cfg = config or SpeechBabbleConfig()
     tags = ["babble", "speech"]
-    words = _normalize_word_weights(word_weights)
+    forced: list[tuple[str, float]] = []
+    if force_words:
+        raw_forced: list[tuple[str, float]] = []
+        for item in force_words:
+            if isinstance(item, tuple) and len(item) >= 2:
+                raw_forced.append((str(item[0]), float(item[1])))
+            else:
+                raw_forced.append((str(item), 1.0))
+        forced = _normalize_word_weights(raw_forced)
+    words = forced if forced else _normalize_word_weights(word_weights)
     target: str | None = None
-    explore = float(np.clip(cfg.word_bias_explore, 0.0, 1.0))
-    if words and float(rng.random()) >= explore:
-        target = _pick_weighted_word(rng, words)
+    if forced:
+        target = _pick_weighted_word(rng, forced)
+        tags.append("phrase_recall")
+    else:
+        explore = float(np.clip(cfg.word_bias_explore, 0.0, 1.0))
+        if words and float(rng.random()) >= explore:
+            target = _pick_weighted_word(rng, words)
     if target:
         steps = _steps_from_word(target, rng, cfg)
         tags.extend(["word_bias", f"word:{target}"])

@@ -15,7 +15,8 @@ namespace FlySimulation.Experiments
         public int RandomSeed = 42;
 
         [Header("Timing")]
-        public float EpisodeDurationSeconds = 120f;
+        [Tooltip("Episode wall-clock limit in seconds. <= 0 disables the timer (live continuous).")]
+        public float EpisodeDurationSeconds = 0f;
         public float PhysicsHz = 200f;
         public float DecisionHz = 20f;
         public float VisionHz = 30f;

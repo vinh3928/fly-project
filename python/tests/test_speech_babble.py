@@ -12,6 +12,7 @@ from flybrain.speech.babble import (
     babble_gate,
     expand_controls,
     sample_babble_utterance,
+    speak_targets_from_phrase,
 )
 from flybrain.speech.executor import SpeechExecutor
 
@@ -70,6 +71,28 @@ def test_sample_babble_explore_can_ignore_weights() -> None:
         word_weights=[("ma", 1.0)],
     )
     assert "word_bias" not in tags
+
+
+def test_speak_targets_from_phrase_and_force_words() -> None:
+    targets = speak_targets_from_phrase("soft noise")
+    assert any(w == "softnoise" for w, _ in targets)
+    assert any(w == "soft" for w, _ in targets)
+    cfg = SpeechBabbleConfig(
+        min_steps=2,
+        max_steps=8,
+        duration_range=(2, 2),
+        word_bias_explore=1.0,  # would normally ignore weights
+    )
+    rng = np.random.default_rng(0)
+    _name, steps, tags = sample_babble_utterance(
+        rng,
+        config=cfg,
+        force_words=targets,
+    )
+    assert "phrase_recall" in tags
+    assert "word_bias" in tags
+    assert any(str(t).startswith("word:") for t in tags)
+    assert steps
 
 
 def test_speech_babble_gate() -> None:

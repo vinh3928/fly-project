@@ -51,6 +51,10 @@ namespace FlySimulation.Tests.EditMode
 
             Assert.Greater(sum, 0f, "expected non-zero band energies after tone inject");
             Assert.Greater(ears.Rms, 0f);
+
+            var copy = new float[FlyAudioCapture.BandCount];
+            ears.CopyBands(copy);
+            Assert.AreEqual(bands[0], copy[0], 1e-5f);
             Object.DestroyImmediate(go);
         }
 
@@ -81,24 +85,43 @@ namespace FlySimulation.Tests.EditMode
         }
 
         [Test]
+        public void EnvAmbientSynth_SongStaysContainedInChamber()
+        {
+            var go = new GameObject("chamber_song");
+            var synth = go.AddComponent<EnvAmbientSynth>();
+            // Old scene values that leaked outside (~1.5 m, half-2D).
+            synth.Configure(EnvAmbientSynth.Kind.Song, amp: 0.3f, blend: 0.55f, maxDist: 1.5f);
+            Assert.AreEqual(1f, synth.SpatialBlend, 1e-4f);
+            Assert.LessOrEqual(synth.MaxDistance, EnvAmbientSynth.SongContainMaxDistance + 1e-4f);
+            var src = go.GetComponent<AudioSource>();
+            Assert.IsNotNull(src);
+            Assert.AreEqual(1f, src.spatialBlend, 1e-4f);
+            Assert.LessOrEqual(src.maxDistance, EnvAmbientSynth.SongContainMaxDistance + 1e-4f);
+            Object.DestroyImmediate(go);
+        }
+
+        [Test]
         public void SpeechStatusLabel_FormatsHearAndBabble()
         {
             Assert.AreEqual(
-                "speech_hear = -\nspeech_babble = -",
+                "speech_hear = -\nspeech_babble = -\nground_phrase = -",
                 SpeechStatusLabel.FormatLabel("", ""));
             Assert.AreEqual(
-                "speech_hear = ABC\nspeech_babble = XY",
-                SpeechStatusLabel.FormatLabel("ABC", "XY"));
+                "speech_hear = ABC\nspeech_babble = XY\nground_phrase = soft noise",
+                SpeechStatusLabel.FormatLabel("ABC", "XY", "soft noise"));
 
             var go = new GameObject("speech_label");
             try
             {
                 var label = go.AddComponent<SpeechStatusLabel>();
                 label.Bind(go.transform);
-                label.SetSpeech("HE", "BA");
+                label.SetSpeech("HE", "BA", "soft noise");
                 Assert.AreEqual("HE", label.HearAlphabet);
                 Assert.AreEqual("BA", label.BabbleAlphabet);
-                Assert.AreEqual("speech_hear = HE\nspeech_babble = BA", label.LabelText);
+                Assert.AreEqual("soft noise", label.GroundPhrase);
+                Assert.AreEqual(
+                    "speech_hear = HE\nspeech_babble = BA\nground_phrase = soft noise",
+                    label.LabelText);
                 Transform root = go.transform.Find(SpeechStatusLabel.ObjectName);
                 Assert.IsNotNull(root);
                 Assert.IsTrue(root.gameObject.activeSelf);
@@ -130,7 +153,9 @@ namespace FlySimulation.Tests.EditMode
                 label.SetSpeech("A", "B");
 
                 Assert.AreEqual(1, label.LabelRootCount);
-                Assert.AreEqual("speech_hear = A\nspeech_babble = B", label.LabelText);
+                Assert.AreEqual(
+                    "speech_hear = A\nspeech_babble = B\nground_phrase = -",
+                    label.LabelText);
             }
             finally
             {

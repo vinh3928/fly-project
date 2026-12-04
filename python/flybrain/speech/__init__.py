@@ -13,6 +13,7 @@ from flybrain.speech.babble import (
     SpeechBabbleConfig,
     babble_gate,
     sample_babble_utterance,
+    speak_targets_from_phrase,
 )
 from flybrain.speech.executor import SpeechExecutor, SpeechPlaybackFrame
 
@@ -27,6 +28,7 @@ __all__ = [
     "babble_gate",
     "clip_articulatory",
     "sample_babble_utterance",
+    "speak_targets_from_phrase",
     "spectral_to_letters",
     "spectral_to_phonemes",
 ]

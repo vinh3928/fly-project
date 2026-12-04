@@ -216,3 +216,15 @@ def test_make_visual_client_respects_mock_flag() -> None:
 def test_config_from_dict_ignores_unknown_keys() -> None:
     cfg = VisualThinkerConfig.from_dict({"enabled": True, "model": "moondream", "bogus": 1})
     assert cfg.enabled is True and cfg.model == "moondream"
+
+
+def test_visual_thinker_timeout_defaults_to_five_minutes() -> None:
+    assert VisualThinkerConfig().timeout_seconds == 300.0
+    cfg = VisualThinkerConfig.from_dict({"timeout_seconds": 300})
+    assert cfg.timeout_seconds == 300.0
+
+
+def test_visual_thinker_keep_alive_defaults_to_five_minutes() -> None:
+    assert VisualThinkerConfig().keep_alive == "5m"
+    cfg = VisualThinkerConfig.from_dict({"keep_alive": "5m"})
+    assert cfg.keep_alive == "5m"

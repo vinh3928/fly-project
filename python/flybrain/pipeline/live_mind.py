@@ -77,7 +77,11 @@ from flybrain.sensors.mapped_feedback import MappedSensorFeedback, MappedSensorR
 from flybrain.signals.builder import SignalBuilder
 from flybrain.speech import babble as speech_babble
 from flybrain.speech.articulatory import clip_audio_bands
-from flybrain.speech.babble import expand_controls, sample_babble_utterance
+from flybrain.speech.babble import (
+    expand_controls,
+    sample_babble_utterance,
+    speak_targets_from_phrase,
+)
 from flybrain.speech.executor import SpeechExecutor
 from flybrain.thinking.composer import FEEDING_UNTIL_SATED_KEY
 from flybrain.thinking.conditioning import (
@@ -336,8 +340,14 @@ def format_live_step_log(
     else:
         insight = info.get("visual_insight")
         if isinstance(insight, dict) and insight.get("ran") and insight.get("decision") != "ignore":
+            desc = str(insight.get("description") or "").strip().replace("\n", " ")
+            # Keep the live line readable; full text is also in DETAIL when verbose.
+            if len(desc) > 48:
+                desc = desc[:45].rstrip() + "…"
+            desc_s = f' "{desc}"' if desc else ""
             vthink_s = (
-                f" vthink={insight.get('decision')}(sal={float(insight.get('salience', 0.0)):.2f})"
+                f" vthink={insight.get('decision')}"
+                f"(sal={float(insight.get('salience', 0.0)):.2f}){desc_s}"
             )
     judge_s = ""
     judgement = info.get("judgement")
@@ -425,6 +435,8 @@ def format_live_mind_detail(step: int, info: dict[str, Any]) -> str:
         "energy": info.get("energy"),
         "hunger": info.get("hunger"),
         "antenna_debug": info.get("antenna_debug"),
+        "visual_insight": info.get("visual_insight"),
+        "visual_thinking": info.get("visual_thinking"),
     }
     return f"[live {step:04d} DETAIL] " + json.dumps(payload, default=str)
 
@@ -901,6 +913,7 @@ class LiveMindPipeline:
         self.speech_cortex = None
         self.speech_executor = SpeechExecutor()
         self._last_speech_babble_step = -10_000
+        self._last_phrase_recall_speak_step = -10_000
         self._last_hear_step = -10_000
         self._last_env_audio: dict[str, Any] = {}
         self._last_speech_babble_meta: dict[str, Any] = {}
@@ -1966,6 +1979,10 @@ class LiveMindPipeline:
                 place_id=place_id,
                 info=info,
             )
+            speak_text = row.phrase
+            if isinstance(info, dict) and info.get("sentence_recall"):
+                speak_text = str(info["sentence_recall"])
+            self._maybe_speak_on_phrase_recall(speak_text, info)
             return
         draft = GroundedPhrase(
             phrase_id=str(uuid4()),
@@ -2036,6 +2053,10 @@ class LiveMindPipeline:
                     f"sim={float(sent_hit.combined):.2f} hits={int(row.hits)}",
                     log_path=self.config.log_path,
                 )
+            # Phrase path already speaks after this returns when both hit; only
+            # speak here when sentence matched without a hard phrase hit.
+            if not (isinstance(info, dict) and info.get("phrase_recall")):
+                self._maybe_speak_on_phrase_recall(row.sentence, info)
             return
         if compose is None:
             return
@@ -2080,7 +2101,13 @@ class LiveMindPipeline:
         raw_signals = snap.get("signals")
         if isinstance(raw_signals, dict):
             senses.update(raw_signals)
-        for key in ("visual_novelty", "hunger", "novelty", "experience_novelty"):
+        for key in (
+            "visual_novelty",
+            "hunger",
+            "novelty",
+            "experience_novelty",
+            "survival_risk",
+        ):
             if key in snap and key not in senses:
                 senses[key] = snap[key]
         if "tendency_curiosity" not in senses:
@@ -2213,6 +2240,42 @@ class LiveMindPipeline:
             )
         return True
 
+    def _maybe_speak_on_phrase_recall(
+        self, phrase: str, info: dict[str, Any] | None = None
+    ) -> bool:
+        """Look/hear recalled a phrase → mouth-babble those tokens (skip novelty gate)."""
+        cfg = self.phrase_grounding_config
+        if not cfg.enabled or not cfg.phrase_recall_speak:
+            return False
+        if self.speech_cortex is None or not self.speech_cortex_config.enabled:
+            return False
+        if self.speech_executor.active:
+            return False
+        if self._interrupt_pending or self._father_waiting:
+            return False
+        if int(self._step) - int(self._last_phrase_recall_speak_step) < int(
+            cfg.phrase_recall_speak_cooldown_steps
+        ):
+            return False
+        senses, aff = self._speech_gate_signals(info)
+        gate_vals = signals_for_gate(senses, aff)
+        if float(gate_vals["survival_risk"]) > float(cfg.phrase_recall_speak_max_survival_risk):
+            return False
+        targets = speak_targets_from_phrase(phrase)
+        if not targets:
+            return False
+        ok = self._start_speech_babble(
+            cue="phrase_recall",
+            force_words=targets,
+            info=info,
+        )
+        if ok:
+            self._last_phrase_recall_speak_step = int(self._step)
+            if isinstance(info, dict):
+                info["phrase_recall_speak"] = True
+                info["phrase_recall_speak_text"] = str(phrase)
+        return ok
+
     def _maybe_babble_speech(self, signals: dict[str, Any], affect: dict[str, Any]) -> bool:
         """Start articulatory babble on the parallel mouth bus."""
         if self.speech_cortex is None or not self.speech_cortex_config.enabled:
@@ -2234,19 +2297,39 @@ class LiveMindPipeline:
         )
         if not gate.ok:
             return False
-        rng = np.random.default_rng(
-            (int(self._step) * 9973) ^ (hash(self.config.fly_id) & 0xFFFFFFFF)
-        )
         word_weights: list[tuple[str, float]] = []
         try:
             for row in self.speech_cortex.list_words(fly_id=self.config.fly_id, limit=64):
                 word_weights.append((str(row.word), float(row.weight)))
         except Exception:
             word_weights = []
+        return self._start_speech_babble(
+            cue=str(signals.get("interrupt_cue") or signals.get("cue") or "speech_babble"),
+            word_weights=word_weights,
+            info=None,
+        )
+
+    def _start_speech_babble(
+        self,
+        *,
+        cue: str,
+        word_weights: list[tuple[str, float]] | None = None,
+        force_words: list[tuple[str, float]] | None = None,
+        info: dict[str, Any] | None = None,
+    ) -> bool:
+        """Sample + upsert + start mouth playback for exploratory or recall speech."""
+        if self.speech_cortex is None or not self.speech_cortex_config.enabled:
+            return False
+        if self.speech_executor.active:
+            return False
+        rng = np.random.default_rng(
+            (int(self._step) * 9973) ^ (hash(self.config.fly_id) & 0xFFFFFFFF)
+        )
         name, steps, tags = sample_babble_utterance(
             rng,
             config=self.speech_cortex_config.babble,
             word_weights=word_weights,
+            force_words=force_words,
         )
         controls = expand_controls(steps)
         place_id = getattr(self._last_place_node, "id", None)
@@ -2255,7 +2338,7 @@ class LiveMindPipeline:
             articulatory=controls,
             image=self._speech_eye_image(),
             context=SpeechContext(
-                cue=str(signals.get("interrupt_cue") or signals.get("cue") or "speech_babble"),
+                cue=str(cue or "speech_babble"),
                 place_id=str(place_id) if place_id is not None else None,
                 step=int(self._step),
             ),
@@ -2289,6 +2372,7 @@ class LiveMindPipeline:
             (t.split(":", 1)[1] for t in tags if str(t).startswith("word:")),
             None,
         )
+        recall = "phrase_recall" in tags
         self._last_speech_babble_meta = {
             "speech_babble": True,
             "speech_alphabet": stored.alphabet,
@@ -2296,6 +2380,8 @@ class LiveMindPipeline:
             "speech_name": name,
             "speech_score": float(stored.score),
         }
+        if recall:
+            self._last_speech_babble_meta["phrase_recall_speak"] = True
         if bias_word:
             self._last_speech_babble_meta["speech_word_bias"] = bias_word
         if word_hit is not None:
@@ -2306,9 +2392,13 @@ class LiveMindPipeline:
                     "speech_word_hits": int(word_hit.hits),
                 }
             )
+        if isinstance(info, dict):
+            info.update(self._last_speech_babble_meta)
         self._push_speech_status(babble=stored.alphabet)
         if self.config.console_log:
             extra = ""
+            if recall:
+                extra += " recall=1"
             if bias_word:
                 extra += f" bias={bias_word!r}"
             if word_hit is not None:
@@ -4175,8 +4265,10 @@ class LiveMindPipeline:
     ) -> dict[str, Any]:
         import time
 
+        # continuous ignores the config default cap; an explicit max_steps still
+        # acts as a safety ceiling (tests / guarded demos).
         if continuous:
-            step_limit: int | None = None
+            step_limit: int | None = max_steps
         else:
             step_limit = max_steps if max_steps is not None else self.config.max_steps
         self._step = 0
@@ -4397,6 +4489,24 @@ class LiveMindPipeline:
                 if sleep_for > 0:
                     time.sleep(sleep_for)
             if terminated or truncated:
+                # --continuous: Unity episode ends (timer/energy/fall) should not
+                # kill the Python loop; reset the env and keep lifetime state.
+                if continuous:
+                    self.experience.end_episode()
+                    if self.config.console_log:
+                        why = "terminated" if terminated else "truncated"
+                        print(
+                            f"live_mind_continuous_reset step={self._step} reason={why}",
+                            flush=True,
+                        )
+                    obs, reset_info = self.env.reset(seed=self.config.seed)
+                    if isinstance(reset_info, dict):
+                        last_info = {**last_info, **reset_info}
+                    terminated = False
+                    truncated = False
+                    if self.motor is not None:
+                        self.motor.reset()
+                    continue
                 break
         if self.mind_scheduler is not None:
             self.mind_scheduler.shutdown()

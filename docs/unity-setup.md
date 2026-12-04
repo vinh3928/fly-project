@@ -125,6 +125,8 @@ cd python
 python -m scripts.run_live_mind --editor --continuous --mind-interval 40
 ```
 
+Chamber `EpisodeDurationSeconds` is `0` (unlimited). Positive values still end the Unity episode on a timer; with `--continuous`, Python resets and keeps going after Unity episode ends (timer / energy / fall).
+
 4. Wait until the terminal prints **`Listening on port 5004`** (from ML-Agents).
 5. **Then** press **Play** in `Chamber.unity` (do **not** wait for `unity_env_ready` first — that appears only *after* Unity connects).
 

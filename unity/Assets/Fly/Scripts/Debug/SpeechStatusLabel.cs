@@ -3,7 +3,7 @@ using UnityEngine;
 namespace FlySimulation.Fly.DebugViz
 {
     /// <summary>
-    /// White overhead text above the fly: speech_hear / speech_babble alphabets.
+    /// White overhead text above the fly: speech_hear / speech_babble / ground_phrase.
     /// Replaces the legacy place-graph plume/s label.
     /// </summary>
     [DisallowMultipleComponent]
@@ -19,9 +19,14 @@ namespace FlySimulation.Fly.DebugViz
         private TextMesh _label;
         private string _hear = "";
         private string _babble = "";
+        private string _phrase = "";
+        private Camera _billboardCam;
+        private string _lastRendered = "";
+        private int _subscribeProbe;
 
         public string HearAlphabet => _hear;
         public string BabbleAlphabet => _babble;
+        public string GroundPhrase => _phrase;
         public string LabelText => _label != null ? _label.text : "";
         public int LabelRootCount => CountNamedChildren(ObjectName);
 
@@ -49,13 +54,7 @@ namespace FlySimulation.Fly.DebugViz
                 }
             }
 
-#if UNITY_MLAGENTS
-            if (SpeechDebugChannel.Active != null)
-            {
-                SpeechDebugChannel.Active.StatusUpdated += OnStatusUpdated;
-                ApplyFromChannel(SpeechDebugChannel.Active);
-            }
-#endif
+            TrySubscribeStatus();
             EnsureLabel();
             RefreshText();
         }
@@ -91,38 +90,67 @@ namespace FlySimulation.Fly.DebugViz
             Transform root = flyRoot != null ? flyRoot : transform;
             _labelRoot.transform.position = root.position + Vector3.up * yLift;
 
-            Camera cam = Camera.main;
-            if (cam != null)
+            if (_billboardCam == null)
+            {
+                _billboardCam = Camera.main;
+            }
+
+            if (_billboardCam != null)
             {
                 _labelRoot.transform.rotation = Quaternion.LookRotation(
-                    _labelRoot.transform.position - cam.transform.position);
+                    _labelRoot.transform.position - _billboardCam.transform.position);
             }
 
-#if UNITY_MLAGENTS
-            if (SpeechDebugChannel.Active != null)
+            // Channel may register after this component enables.
+            _subscribeProbe++;
+            if (_subscribeProbe % 30 == 0)
             {
-                ApplyFromChannel(SpeechDebugChannel.Active);
+                TrySubscribeStatus();
             }
-#endif
         }
 
-        /// <summary>EditMode / Python-free: set overhead alphabets.</summary>
-        public void SetSpeech(string hear, string babble)
+        /// <summary>EditMode / Python-free: set overhead hear / babble / ground phrase.</summary>
+        public void SetSpeech(string hear, string babble, string groundPhrase = null)
         {
-            _hear = hear ?? "";
-            _babble = babble ?? "";
+            string nextHear = hear ?? "";
+            string nextBabble = babble ?? "";
+            string nextPhrase = groundPhrase ?? _phrase;
+            if (nextHear == _hear && nextBabble == _babble && nextPhrase == _phrase && _label != null)
+            {
+                return;
+            }
+
+            _hear = nextHear;
+            _babble = nextBabble;
+            _phrase = nextPhrase;
             EnsureLabel();
             RefreshText();
         }
 
-        public static string FormatLabel(string hear, string babble)
+        public static string FormatLabel(string hear, string babble, string groundPhrase = "")
         {
             string h = string.IsNullOrEmpty(hear) ? "-" : hear;
             string b = string.IsNullOrEmpty(babble) ? "-" : babble;
-            return $"speech_hear = {h}\nspeech_babble = {b}";
+            string p = string.IsNullOrEmpty(groundPhrase) ? "-" : groundPhrase;
+            return $"speech_hear = {h}\nspeech_babble = {b}\nground_phrase = {p}";
         }
 
 #if UNITY_MLAGENTS
+        private bool _statusSubscribed;
+
+        private void TrySubscribeStatus()
+        {
+            if (_statusSubscribed || SpeechDebugChannel.Active == null)
+            {
+                return;
+            }
+
+            SpeechDebugChannel.Active.StatusUpdated -= OnStatusUpdated;
+            SpeechDebugChannel.Active.StatusUpdated += OnStatusUpdated;
+            _statusSubscribed = true;
+            ApplyFromChannel(SpeechDebugChannel.Active);
+        }
+
         private void OnStatusUpdated()
         {
             if (SpeechDebugChannel.Active != null)
@@ -138,7 +166,11 @@ namespace FlySimulation.Fly.DebugViz
                 return;
             }
 
-            SetSpeech(channel.LastHearAlphabet, channel.LastBabbleAlphabet);
+            SetSpeech(channel.LastHearAlphabet, channel.LastBabbleAlphabet, channel.LastGroundPhrase);
+        }
+#else
+        private void TrySubscribeStatus()
+        {
         }
 #endif
 
@@ -149,7 +181,14 @@ namespace FlySimulation.Fly.DebugViz
                 return;
             }
 
-            _label.text = FormatLabel(_hear, _babble);
+            string next = FormatLabel(_hear, _babble, _phrase);
+            if (next == _lastRendered)
+            {
+                return;
+            }
+
+            _lastRendered = next;
+            _label.text = next;
             if (_labelRoot != null && !_labelRoot.activeSelf)
             {
                 _labelRoot.SetActive(true);

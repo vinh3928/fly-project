@@ -146,7 +146,9 @@ namespace FlySimulation.Fly.Brain
                 return;
             }
 
-            if (EpisodeTime >= configuration.EpisodeDurationSeconds)
+            // <= 0 disables the wall-clock episode timer (used for live --continuous).
+            if (configuration.EpisodeDurationSeconds > 0f
+                && EpisodeTime >= configuration.EpisodeDurationSeconds)
             {
                 EndEpisode("episode_ended");
             }

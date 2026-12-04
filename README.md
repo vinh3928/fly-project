@@ -10,19 +10,20 @@ Do not erase the fly's memory on the Neo4j or the pgvector database; this will b
 
 ## Status
 
-**Phases 0–9 are complete** (foundation through Architecture B motor layer), plus **one-shot place lessons** and a **one-shot skill registry** (Father + skill cortex). Next goals: **one-shot skill acquisition from demonstration**, then Phase 10 (simplified flight).
+**Phases 0–9 are complete** (foundation through Architecture B motor layer), plus **one-shot place lessons**, a **one-shot skill registry**, and a **speech cortex** with grounded phrases / sentence compose. Next goals: **one-shot skill acquisition from demonstration**, then Phase 10 (simplified flight).
 
 | Area             | What’s in                                                                                       |
 | ---------------- | ----------------------------------------------------------------------------------------------- |
 | Simulation       | Unity 6 chamber + outside world, six-leg body, sensors, ML-Agents agent                         |
 | Locomotion       | Balance, tripod gait, root locomotion; mind goals → motor layer every tick                      |
-| Sensing / record | Vision (hex eyes), proprioception, taste, odor, pose; synced episode logs                       |
-| Mind             | Affective embeddings → pgvector STM → async thinking + devil’s advocate                         |
+| Sensing / record | Vision (hex eyes), proprioception, taste, odor, pose, ear bands; synced episode logs            |
+| Mind             | Affective embeddings → pgvector STM → async thinking + devil’s advocate; visual think mock VL   |
 | Place memory     | Neo4j place graph (walls / senses / lessons) with L1/L2 cache; `route_home` when hungry         |
 | One-shot lessons | Father HITL on stimulus interrupt → `(:Place)-[:HAS_LESSON]->(:Lesson)`; reuse + motor binding  |
 | Skill registry   | Skill cortex Neo4j (`7688`): babble proposes programs; Father promotes once → reusable playback |
+| Speech           | Speech Neo4j (`7689`): hear + articulatory babble → alphabet; phrases/sentences on skill DB     |
 | Learning         | Curiosity / novelty, homeostasis, next-state world model, visual nav, food search               |
-| Viz              | Display 1 overview, Display 2 fly-follow cam, Display 3 mind / Father dialog / deep-thought log |
+| Viz              | Displays 1–3 mind/Father; fly overhead `speech_hear` / `speech_babble` / `ground_phrase`        |
 | Tooling          | Fake envs, Phase 0–8 deterministic benchmark, CI, standalone player build                       |
 
 Flight is deferred until walking, sensing, recording, and learning stay stable.
@@ -61,7 +62,7 @@ Throughput drops when thoughts block the motor path: sync mind with a live local
 | ---------- | -------------------------------------------------------------------------- |
 | Simulation | Unity 6, C#, Unity Physics, ML-Agents 4.x                                  |
 | Learning   | Python 3.10+, PyTorch, NumPy, Gymnasium-compatible wrappers                |
-| Memory     | PostgreSQL + pgvector (STM), Neo4j Community (place graph)                 |
+| Memory     | PostgreSQL + pgvector (STM); Neo4j place (`7687`), skill (`7688`), speech (`7689`) |
 | Data       | Parquet, JSON/JSONL, image sequences, PyTorch checkpoints                  |
 | Tooling    | Git LFS, Docker, Unity Test Framework, Pytest, Ruff, Black, GitHub Actions |
 
@@ -141,6 +142,8 @@ On Play, Unity shows **Choose your fly** (Fly 1 default, or create Fly 2/3/…).
 
 Useful variants: `--fake-visual-nav`, `--fake-food-search`, `--fake-explore`, `--fake-locomotion`, `--sync-mind`, `--no-curiosity`. Config: `python/configs/mind.yaml`.
 
+**Visual LLM (for now):** `visual_thinking` is **enabled with `mock: true`** — novelty still triggers “stop & look” / insight bias, but the reply is an offline heuristic (no Ollama `qwen2.5vl`). Set `mock: false` in `mind.yaml` and pull the VL model when you want the real vision LLM.
+
 ### One-shot place lessons (Father advocate)
 
 When a **stimulus interrupt** arms deep thought, the **Father advocate** asks what the novel cue means. On Display 3 you can type a teaching reply, press **Ask LLM**, or **Skip**. The motor hard-stops until a reply arrives (or `father_advocate.timeout_seconds`, default 60s → auto LLM).
@@ -173,6 +176,19 @@ So: **babble invents the body; HITL/Father invents the name** — one promote ev
 - Not new Unity joints, IK, or per-skill `MotorPolicyNet` checkpoints.
 
 **Next goal:** one-shot skill acquisition from demonstration — take a single demonstrated trajectory (or Father-guided episode), distill it into a skill-cortex program (and later optionally a small learned residual), then keep the same promote/reuse path. Until then, new skill _bodies_ come from babble (generate-and-keep), while Father supplies the one-shot _registry_ decision.
+
+### Speech cortex + grounded phrases
+
+A **third** Neo4j partition (Bolt `7689`, compose service `neo4j-speech`) stores hear/babble utterances separately from place and skill graphs. There is **no** Whisper/TTS speech model:
+
+1. Unity audio → `FlyAudioCapture` bands → hear alphabet + eye `patch_vec` (env ambients currently off; mouth babble still audible when the fly speaks).
+2. Parallel 7-d articulatory mouth bus (`FlyMouthActuator`) runs speech babble / `SpeechExecutor` on its own cadence (`speech_interval`).
+3. Word-like babble reinforces `Word.weight` so later babble can bias toward those tokens.
+4. **Grounded phrases:** eye + sound + alphabet → LLM (or mock heuristic) → `(:GroundedPhrase)` on the **skill** Neo4j (`7688`). Matching scenes recall the phrase and reinforce speech words.
+5. **Sentence compose:** when ≥2 phrases match the scene, phrases + drives (hunger, novelty, …) → short sentence → `(:GroundedSentence)` on the same skill DB.
+6. **Phrase-recall speak:** recalling a phrase/sentence (low survival risk) starts mouth babble hard-biased to those tokens (skips novelty babble gate).
+
+Fly overhead label (Unity): `speech_hear` / `speech_babble` / `ground_phrase`. Config: `speech_cortex` and `phrase_grounding` in `python/configs/mind.yaml`. Details: [docs/architecture.md](docs/architecture.md).
 
 ## Test locally
 
@@ -246,14 +262,15 @@ See [docs/phases.md](docs/phases.md) for exit criteria. Recommended order:
 9. Learned locomotion (Architecture B) ✅
    9b. One-shot place lessons (Father HITL → `HAS_LESSON` + structured motor bind) ✅
    9c. One-shot skill registry (babble + Father promote on Neo4j `:7688`) ✅
-   9d. One-shot skill acquisition from demonstration (next)
+   9d. Speech cortex + grounded phrases / sentence compose (`:7689` + phrases on `:7688`) ✅
+   9e. One-shot skill acquisition from demonstration (next)
 10. Flight (simplified, then articulated)
 
-Architecture overview, async mind, stimulus interrupt, place graph, Father lessons, and skill cortex: [docs/architecture.md](docs/architecture.md).
+Architecture overview, async mind, stimulus interrupt, place graph, Father lessons, skill cortex, and speech: [docs/architecture.md](docs/architecture.md).
 
 ## First release target
 
-A walking fly with six articulated legs, eye cameras, foot contact/taste sensors, internal state, sugar/bitter surfaces, synchronized recording, a learned walking policy, food-search / route-home behavior, place memory with one-shot Father lessons, a one-shot skill registry (babble + Father promote), and a basic next-state world model. One-shot skill acquisition from demonstration is the next learning milestone before flight.
+A walking fly with six articulated legs, eye cameras, foot contact/taste sensors, ear bands + articulatory mouth, internal state, sugar/bitter surfaces, synchronized recording, a learned walking policy, food-search / route-home behavior, place memory with one-shot Father lessons, a one-shot skill registry (babble + Father promote), speech hear/babble with grounded phrases and sentence compose, and a basic next-state world model. One-shot skill acquisition from demonstration is the next learning milestone before flight.
 
 context for system design here:
 

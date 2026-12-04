@@ -263,6 +263,39 @@ Place `HAS_LESSON.action` / `skill_name` can reference a promoted skill so
 one-shot place reuse triggers playback. Config: `skill_cortex` in
 `python/configs/mind.yaml`.
 
+### Live step rate (Unity ↔ Python)
+
+Unity FixedUpdate runs at 200 Hz (`fixedDeltaTime=0.005`). ML-Agents
+`DecisionRequester.DecisionPeriod` is **10**, so external decisions land at
+~20 Hz (aligned with `llm.decision_hz` / motor realtime). Ear SideChannel
+sends and route pose updates are throttled to the same cadence. Avoid setting
+`DecisionPeriod` back to 1 — that makes Unity wait on Python every physics
+tick and feels like a freeze.
+
+### Grounded phrases (see + hear + utter → LLM meaning → skill Neo4j)
+
+When the fly hears (and optionally babbles), the pipeline packages the
+simultaneous eye `patch_vec`, spectrogram bands, and utterance alphabet and
+asks a vision/text LLM (or a mock heuristic) for a short single- or multi-word
+**phrase**. Results are stored as `(:GroundedPhrase)` on the **skill** Neo4j
+cluster (Bolt `7688`, same DB as motor skills — not a fourth instance). Later
+hears that match image+sound (cosine on patch + bands) recall the phrase,
+bump its score, and reinforce speech `Word.weight` tokens so babble bias can
+reuse them. Labeling runs off the hot path (`PhraseGroundingService` thread).
+
+**Sentence compose:** when ≥2 phrases match the current scene (looser combined
+floor), the pipeline gathers those phrases plus drives (hunger, novelty,
+curiosity, survival risk) and asks an LLM (or heuristic) for one short
+sentence. Stored as `(:GroundedSentence)` on the same skill DB; later matching
+scenes recall and reinforce the sentence. Compose runs off the hot path
+(`SentenceComposeService` thread).
+
+**Phrase-recall speak:** when a phrase or sentence is recalled and survival risk
+is low, the fly starts articulatory babble with a **hard bias** to that label’s
+tokens (skips the novelty babble gate; own cooldown
+`phrase_recall_speak_cooldown_steps`). Config: `phrase_grounding` in
+`python/configs/mind.yaml` (`sentence_compose`, `phrase_recall_speak`, …).
+
 ### Speech cortex (listen → babble → alphabet + image)
 
 A **third** Neo4j CE instance (`neo4j-speech`, Bolt `7689` / Browser `7476`)
@@ -274,10 +307,9 @@ amplitude) is driven by speech babble / `SpeechExecutor`. Hear / start-babble
 run on their own cadence (`speech_interval: 4` motor steps) alongside mind/motor;
 mouth playback still advances every tick so sequences stay smooth.
 
-**Env audio (procedural, no clip assets):** sugar/bitter pads beep (`EnvAudioCue`);
-outside meadow has wind + bee buzz on flowers (`EnvAmbientSynth`); inside the
-chamber a looping procedural “We Wish You a Merry Christmas” plays. All feed
-`FlyAudioCapture` for the hear path.
+**Env audio:** no procedural environment layers right now (no wind, bees,
+chamber song, or pad beeps). Mouth babble / `FlyAudioCapture` still run for
+the speech hear path when the fly vocalizes.
 
 Graph shape:
 `(:Utterance)-[:HAS_LETTER {ord, phoneme}]->(:Letter)`,

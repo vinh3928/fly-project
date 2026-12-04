@@ -26,6 +26,7 @@ namespace FlySimulation.Fly.DebugViz
 
         public string LastHearAlphabet { get; private set; } = "";
         public string LastBabbleAlphabet { get; private set; } = "";
+        public string LastGroundPhrase { get; private set; } = "";
 
         public event Action StatusUpdated;
 
@@ -68,6 +69,8 @@ namespace FlySimulation.Fly.DebugViz
             SideChannelManager.UnregisterSideChannel(this);
         }
 
+        private readonly float[] _bandScratch = new float[FlyAudioCapture.BandCount];
+
         /// <summary>Send latest ear feature vector to Python.</summary>
         public void SendAudioFeatures()
         {
@@ -76,11 +79,11 @@ namespace FlySimulation.Fly.DebugViz
                 return;
             }
 
-            float[] bands = _ears.Bands;
+            _ears.CopyBands(_bandScratch);
             var payload = new List<float>(1 + FlyAudioCapture.BandCount + 2) { KindAudio };
             for (int i = 0; i < FlyAudioCapture.BandCount; i++)
             {
-                payload.Add(i < bands.Length ? bands[i] : 0f);
+                payload.Add(_bandScratch[i]);
             }
 
             payload.Add(_ears.Rms);
@@ -91,10 +94,11 @@ namespace FlySimulation.Fly.DebugViz
         }
 
         /// <summary>EditMode: apply status without a SideChannel wire.</summary>
-        public void ApplyStatusForTests(string hear, string babble)
+        public void ApplyStatusForTests(string hear, string babble, string groundPhrase = "")
         {
             LastHearAlphabet = hear ?? "";
             LastBabbleAlphabet = babble ?? "";
+            LastGroundPhrase = groundPhrase ?? "";
             StatusUpdated?.Invoke();
         }
 
@@ -122,6 +126,7 @@ namespace FlySimulation.Fly.DebugViz
             {
                 LastHearAlphabet = msg.ReadString() ?? "";
                 LastBabbleAlphabet = msg.ReadString() ?? "";
+                LastGroundPhrase = msg.ReadString() ?? "";
                 StatusUpdated?.Invoke();
             }
         }

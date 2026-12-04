@@ -1,4 +1,4 @@
-"""Path home via ADJACENT place memory (prefer sugar puddle, else chamber anchor)."""
+"""Path home via ADJACENT place memory (prefer sugar/plume food, optional chamber)."""
 
 from __future__ import annotations
 
@@ -65,8 +65,11 @@ def test_route_prefers_sugar_puddle_over_chamber_anchor() -> None:
     g.upsert_adjacent(chamber.id, tunnel.id, props={"turn": 0.3})
     g.upsert_adjacent(tunnel.id, outside.id, props={"turn": 0.5, "opening_strength": 0.9})
 
-    tracker = RouteHomeTracker(config=RouteHomeConfig(), fly_id="fly_a")
-    # Walk out so chamber becomes the anchor.
+    tracker = RouteHomeTracker(
+        config=RouteHomeConfig(bookmark_plume_home=False),
+        fly_id="fly_a",
+    )
+    # Visit chamber then leave (food home is the sugar puddle, not the box).
     tracker.observe(
         store=g,
         place=chamber,
@@ -77,7 +80,6 @@ def test_route_prefers_sugar_puddle_over_chamber_anchor() -> None:
         place=outside,
         signals={"place_label": "outside", "hunger": 0.0, "energy": 1.0},
     )
-    assert tracker._chamber_anchor_id == chamber.id
 
     state = tracker.observe(
         store=g,
@@ -108,7 +110,10 @@ def test_route_falls_back_to_chamber_anchor() -> None:
     outside = g.create_place(_view(2), fly_id="fly_a", props={"label": "outside"})
     g.upsert_adjacent(chamber.id, outside.id, props={"turn": 0.4})
 
-    tracker = RouteHomeTracker(fly_id="fly_a")
+    tracker = RouteHomeTracker(
+        config=RouteHomeConfig(chamber_fallback=True, bookmark_plume_home=False),
+        fly_id="fly_a",
+    )
     tracker.observe(store=g, place=chamber, signals={"place_label": "place", "energy": 1.0})
     tracker.observe(store=g, place=outside, signals={"place_label": "outside", "energy": 1.0})
     state = tracker.observe(
@@ -119,6 +124,26 @@ def test_route_falls_back_to_chamber_anchor() -> None:
     assert state.mode == "route"
     assert state.home_id == chamber.id
     assert state.turn == -0.4
+
+
+def test_hungry_without_food_memory_does_not_use_chamber_by_default() -> None:
+    """Default: no sugar/plume memory → landmark scan, not chamber box."""
+    g = InMemoryPlaceGraph()
+    chamber = g.create_place(_view(1), fly_id="fly_a", props={"label": "place"})
+    outside = g.create_place(_view(2), fly_id="fly_a", props={"label": "outside"})
+    g.upsert_adjacent(chamber.id, outside.id, props={"turn": 0.4})
+    tracker = RouteHomeTracker(fly_id="fly_a")
+    tracker.observe(store=g, place=chamber, signals={"place_label": "place", "energy": 1.0})
+    tracker.observe(store=g, place=outside, signals={"place_label": "outside", "energy": 1.0})
+    state = tracker.observe(
+        store=g,
+        place=outside,
+        signals={"place_label": "outside", "hunger": 0.9, "energy": 0.1, "sugar_smell": 0.0},
+    )
+    assert state.home_id is None or state.reason not in ("chamber_anchor", "chamber_graph")
+    assert state.mode in ("scan", "off", "route")
+    if state.mode == "route":
+        assert state.reason not in ("chamber_anchor", "chamber_graph")
 
 
 def test_handoff_at_home_allows_chemotaxis() -> None:
@@ -186,13 +211,14 @@ def test_cue_turn_route_beats_sugar() -> None:
     assert turn == -0.6
 
 
-def test_outside_stored_sugar_sense_does_not_become_food_home() -> None:
+def test_outdoor_sugar_plume_becomes_food_home() -> None:
+    """Strong outdoor sugar_smell bookmarks the plume place as path-home (not chamber)."""
     g = InMemoryPlaceGraph()
     chamber = g.create_place(_view(1), fly_id="fly_a", props={"label": "place"})
     outside = g.create_place(
         _view(2),
         fly_id="fly_a",
-        props={"label": "outside", "senses": {"sugar": {"value": 0.6}}},
+        props={"label": "outside", "senses": {"sugar_smell": {"value": 0.6}}},
     )
     g.upsert_adjacent(chamber.id, outside.id, props={"turn": 0.4})
     tracker = RouteHomeTracker(fly_id="fly_a")
@@ -201,24 +227,24 @@ def test_outside_stored_sugar_sense_does_not_become_food_home() -> None:
         place=outside,
         signals={"place_label": "outside", "energy": 1.0, "sugar_smell": 0.6},
     )
-    assert tracker._home_place_id is None  # outdoor never permanent bookmark
+    assert tracker._home_place_id == outside.id
     assert tracker._peak_smell_id == outside.id
-    # Even if a prior bug bookmarked outside, permanent bookmark must clear.
-    tracker._home_place_id = outside.id
-    tracker._chamber_anchor_id = chamber.id
+    # Leave the plume, get hungry → route back to the plume, not the chamber.
+    elsewhere = g.create_place(_view(3), fly_id="fly_a", props={"label": "outside"})
+    g.upsert_adjacent(outside.id, elsewhere.id, props={"turn": 0.35})
     state = tracker.observe(
         store=g,
-        place=outside,
-        signals={"place_label": "outside", "hunger": 0.9, "energy": 0.1, "sugar_smell": 0.2},
+        place=elsewhere,
+        signals={"place_label": "outside", "hunger": 0.9, "energy": 0.1, "sugar_smell": 0.0},
     )
-    assert tracker._home_place_id is None
-    # Already on the plume peak → skip self; fall back to chamber.
     assert state.mode == "route"
-    assert state.home_id == chamber.id
+    assert state.home_id == outside.id
+    assert state.reason in ("plume_trail", "bookmarked_home", "graph_food", "checkpoint_home")
+    assert state.reason not in ("chamber_anchor", "chamber_graph")
 
 
-def test_outdoor_odor_plume_trail_redirects_without_bookmark() -> None:
-    """Outdoor plume smell is trail-only: reverse-path there, never bookmarked_home."""
+def test_outdoor_odor_plume_trail_redirects_and_bookmarks() -> None:
+    """Outdoor plume smell reverse-paths home and permanently bookmarks the food site."""
     g = InMemoryPlaceGraph()
     chamber = g.create_place(
         _view(1),
@@ -230,7 +256,11 @@ def test_outdoor_odor_plume_trail_redirects_without_bookmark() -> None:
         fly_id="fly_a",
         props={
             "label": "odor_plume",
-            "senses": {"opening_strength": {"value": 0.53}, "odor": {"value": 0.4}},
+            "senses": {
+                "opening_strength": {"value": 0.53},
+                "odor": {"value": 0.4},
+                "sugar_smell": {"value": 0.5},
+            },
         },
     )
     outside = g.create_place(_view(3), fly_id="fly_a", props={"label": "outside"})
@@ -247,10 +277,8 @@ def test_outdoor_odor_plume_trail_redirects_without_bookmark() -> None:
             "opening_strength": 0.53,
         },
     )
-    assert tracker._home_place_id is None
+    assert tracker._home_place_id == plume.id
     assert tracker._peak_smell_id == plume.id
-    # Stale wrong bookmark must be cleared; trail still redirects to the plume.
-    tracker._home_place_id = plume.id
     state = tracker.observe(
         store=g,
         place=outside,
@@ -262,10 +290,10 @@ def test_outdoor_odor_plume_trail_redirects_without_bookmark() -> None:
             "opening_strength": 0.95,
         },
     )
-    assert tracker._home_place_id is None
+    assert tracker._home_place_id == plume.id
     assert state.mode == "route"
     assert state.home_id == plume.id
-    assert state.reason == "plume_trail"
+    assert state.reason in ("plume_trail", "bookmarked_home")
     assert state.turn == 0.55  # reverse of outside→plume edge
 
 
@@ -641,7 +669,11 @@ def test_strong_sugar_smell_bookmarks_food_home_inside() -> None:
     outside = g.create_place(_view(3), fly_id="fly_a", props={"label": "outside"})
     g.upsert_adjacent(chamber.id, tunnel.id, props={"turn": 0.2})
     g.upsert_adjacent(tunnel.id, outside.id, props={"turn": 0.3})
-    tracker = RouteHomeTracker(fly_id="fly_a")
+    # Disable outdoor plume bookmarks so enclosed smell site stays the food home.
+    tracker = RouteHomeTracker(
+        config=RouteHomeConfig(bookmark_plume_home=False),
+        fly_id="fly_a",
+    )
     tracker.observe(
         store=g,
         place=chamber,
@@ -653,7 +685,7 @@ def test_strong_sugar_smell_bookmarks_food_home_inside() -> None:
         place=outside,
         signals={"place_label": "outside", "energy": 1.0, "hunger": 0.0, "sugar_smell": 0.5},
     )
-    # Outside smell must not replace the chamber food bookmark.
+    # Outside smell must not replace the enclosed food bookmark when plume home is off.
     assert tracker._home_place_id == chamber.id
     far = tracker.observe(
         store=g,
@@ -671,7 +703,10 @@ def test_starts_outside_uses_reachable_chamber_from_graph() -> None:
     chamber = g.create_place(_view(1), fly_id="fly_a", props={"label": "place"})
     outside = g.create_place(_view(2), fly_id="fly_a", props={"label": "outside"})
     g.upsert_adjacent(chamber.id, outside.id, props={"turn": 0.4})
-    tracker = RouteHomeTracker(fly_id="fly_a")
+    tracker = RouteHomeTracker(
+        config=RouteHomeConfig(chamber_fallback=True, bookmark_plume_home=False),
+        fly_id="fly_a",
+    )
     # No prior chamber visit in this session — only the graph knows the interior.
     state = tracker.observe(
         store=g,
@@ -1044,7 +1079,10 @@ def test_hunger_ignores_generic_odor_places() -> None:
     g.upsert_adjacent(chamber.id, outside.id, props={"turn": 0.4})
     hits = g.find_food_places(fly_id="fly_a", min_value=0.05, limit=8)
     assert hits == []
-    tracker = RouteHomeTracker(fly_id="fly_a")
+    tracker = RouteHomeTracker(
+        config=RouteHomeConfig(chamber_fallback=True, bookmark_plume_home=False),
+        fly_id="fly_a",
+    )
     tracker._chamber_anchor_id = chamber.id
     state = tracker.observe(
         store=g,
@@ -1171,6 +1209,134 @@ def test_commit_keeps_forward_crawl_when_resisting_opposite() -> None:
     assert forward >= 0.3
 
 
+def test_orbit_stall_force_arrives_nearby_checkpoint() -> None:
+    """Stalled near a checkpoint just outside arrive_m → soft-consume it."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 0.02, 2.0],
+        },
+    )
+    mid = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 1.0]},
+    )
+    start = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 0.0]},
+    )
+    g.upsert_adjacent(home.id, mid.id, props={"turn": 0.2})
+    g.upsert_adjacent(mid.id, start.id, props={"turn": 0.2})
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_arrive_m=0.08,
+            orbit_stall_ticks=3,
+            orbit_force_arrive_m=0.35,
+            min_turn_degrees=0,
+        ),
+    )
+    tracker._home_place_id = home.id
+    first = tracker.observe(
+        store=g,
+        place=start,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            "fly_xyz": [0.0, 0.02, 0.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert first.mode == "route"
+    assert first.hops_left == 2
+    # Orbit ~0.25 m from mid (outside 0.08 arrive, inside 0.35 force).
+    signals = {
+        "place_label": "outside",
+        "hunger": 0.9,
+        "energy": 0.1,
+        "sugar_smell": 0.0,
+        "fly_xyz": [0.25, 0.02, 1.0],
+        "fly_yaw_deg": 90.0,
+    }
+    arrived = None
+    for _ in range(5):
+        arrived = tracker.observe(store=g, place=start, signals=signals)
+        if arrived.hops_left == 1:
+            break
+    assert arrived is not None
+    assert arrived.mode == "route"
+    assert arrived.hops_left == 1
+    assert arrived.next_id == home.id
+
+
+def test_orbit_stall_escapes_then_clears_home() -> None:
+    """Far stall with no hop progress → crawl escape, then drop locked home."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 0.02, 5.0],
+        },
+    )
+    mid = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 2.5]},
+    )
+    start = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 0.0]},
+    )
+    g.upsert_adjacent(home.id, mid.id, props={"turn": 0.4})
+    g.upsert_adjacent(mid.id, start.id, props={"turn": 0.4})
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_arrive_m=0.08,
+            orbit_stall_ticks=2,
+            orbit_force_arrive_m=0.2,
+            orbit_escape_ticks=1,
+            orbit_clear_after=2,
+            min_turn_degrees=0,
+        ),
+    )
+    tracker._home_place_id = home.id
+    signals = {
+        "place_label": "outside",
+        "hunger": 0.9,
+        "energy": 0.1,
+        "sugar_smell": 0.0,
+        "fly_xyz": [0.0, 0.02, 0.0],
+        "fly_yaw_deg": 0.0,
+    }
+    tracker.observe(store=g, place=start, signals=signals)
+    # Stall far from mid (dist 2.5 >> force_arrive): ticks 1 then 2 → escape.
+    tracker.observe(store=g, place=start, signals=signals)
+    esc1 = tracker.observe(store=g, place=start, signals=signals)
+    assert esc1.reason == "orbit_escape"
+    assert esc1.forward > 0.0
+    # Escape window already consumed; stall again → second escape clears home.
+    tracker.observe(store=g, place=start, signals=signals)
+    cleared = tracker.observe(store=g, place=start, signals=signals)
+    assert cleared.reason == "orbit_clear"
+    assert cleared.mode == "off"
+    assert tracker._active_home_id is None
+
+
 def test_route_observe_crawls_forward_under_commit() -> None:
     g = InMemoryPlaceGraph()
     a = g.create_place(_view(1), fly_id="fly_a", props={"label": "outside"})
@@ -1244,15 +1410,19 @@ def test_no_home_starts_landmark_scan() -> None:
     assert second.scan_yaw_degrees == 40.0
 
 
-def test_landmark_scan_wraps_full_circle() -> None:
+def test_landmark_scan_full_circle_then_escapes() -> None:
     g = InMemoryPlaceGraph()
     outside = g.create_place(_view(1), fly_id="fly_a", props={"label": "outside"})
     tracker = RouteHomeTracker(
-        config=RouteHomeConfig(scan_step_degrees=20, scan_span_degrees=360, scan_turn=0.12),
+        config=RouteHomeConfig(
+            scan_step_degrees=20,
+            scan_span_degrees=360,
+            scan_max_degrees=360,
+            scan_turn=0.12,
+        ),
         fly_id="fly_a",
     )
-    yaw = 0.0
-    for _ in range(18):  # 18 × 20° = 360° → wrap to 0
+    for _ in range(18):  # 18 × 20° = 360° of scanning
         state = tracker.observe(
             store=g,
             place=outside,
@@ -1260,14 +1430,14 @@ def test_landmark_scan_wraps_full_circle() -> None:
         )
         assert state.mode == "scan"
         assert state.turn == 0.12
-        yaw = float(state.scan_yaw_degrees)
-    assert yaw == 0.0
     again = tracker.observe(
         store=g,
         place=outside,
         signals={"place_label": "outside", "hunger": 0.9, "energy": 0.1, "sugar_smell": 0.0},
     )
-    assert again.scan_yaw_degrees == 20.0
+    assert again.mode == "route"
+    assert again.reason == "scan_exhausted"
+    assert again.forward > 0.0
 
 
 def test_unreachable_home_scans() -> None:
@@ -1315,6 +1485,98 @@ def test_missing_edge_props_scans() -> None:
     )
     assert state.mode == "scan"
     assert state.reason == "missing_edge"
+
+
+def test_missing_edge_with_sugar_handoffs() -> None:
+    """Strong live sugar smell → chemotaxis, not zero-forward missing_edge spin."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={"label": "puddle", "senses": {"sugar": {"value": 0.8}}},
+    )
+    mid = g.create_place(_view(2), fly_id="fly_a", props={"label": "outside"})
+    outside = g.create_place(_view(3), fly_id="fly_a", props={"label": "outside"})
+    g.upsert_adjacent(home.id, mid.id, props={})
+    g.upsert_adjacent(mid.id, outside.id, props={})
+    tracker = RouteHomeTracker(fly_id="fly_a")
+    state = tracker.observe(
+        store=g,
+        place=outside,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.5,
+            "opening_strength": 0.0,
+        },
+    )
+    assert state.mode == "handoff"
+    assert state.reason == "missing_edge_sugar"
+    assert state.turn is None
+
+
+def test_landmark_scan_exhausts_into_escape() -> None:
+    g = InMemoryPlaceGraph()
+    outside = g.create_place(_view(1), fly_id="fly_a", props={"label": "outside"})
+    tracker = RouteHomeTracker(
+        config=RouteHomeConfig(
+            scan_step_degrees=20,
+            scan_max_degrees=20,
+            scan_escape_ticks=2,
+            scan_escape_forward=0.35,
+        ),
+        fly_id="fly_a",
+    )
+    first = tracker.observe(
+        store=g,
+        place=outside,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "opening_strength": 0.0,
+            "wall_hazard": 0.0,
+        },
+    )
+    assert first.mode == "scan"
+    escaped = tracker.observe(
+        store=g,
+        place=outside,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "opening_strength": 0.0,
+            "wall_hazard": 0.0,
+        },
+    )
+    assert escaped.mode == "route"
+    assert escaped.reason == "scan_exhausted"
+    assert escaped.forward > 0.0
+
+
+def test_landmark_scan_wall_breakout() -> None:
+    g = InMemoryPlaceGraph()
+    outside = g.create_place(_view(1), fly_id="fly_a", props={"label": "outside"})
+    tracker = RouteHomeTracker(
+        config=RouteHomeConfig(wall_avoid=0.45, entrance_opening_min=0.25),
+        fly_id="fly_a",
+    )
+    state = tracker.observe(
+        store=g,
+        place=outside,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "opening_strength": 0.0,
+            "wall_hazard": 0.9,
+        },
+    )
+    assert state.mode == "route"
+    assert state.reason == "scan_wall"
+    assert state.forward > 0.0
 
 
 def test_scan_stops_on_opening_landmark() -> None:

@@ -312,4 +312,55 @@ namespace FlySimulation.Tests.EditMode
             Assert.AreEqual("test_exp", restored.ExperimentId);
         }
     }
+
+    public sealed class EpisodeManagerDurationTests
+    {
+        [Test]
+        public void ZeroDuration_DoesNotEndEpisodeOnTimer()
+        {
+            var go = new GameObject("episode_unlimited");
+            var episode = go.AddComponent<FlyEpisodeManager>();
+            var config = ExperimentConfiguration.Default();
+            config.EpisodeDurationSeconds = 0f;
+            episode.Configure(config);
+            episode.StartEpisode();
+            SetEpisodeTime(episode, 9999f);
+            InvokeFixedUpdate(episode);
+            Assert.IsTrue(episode.EpisodeActive);
+            Object.DestroyImmediate(go);
+        }
+
+        [Test]
+        public void PositiveDuration_EndsEpisodeWhenExceeded()
+        {
+            var go = new GameObject("episode_timed");
+            var episode = go.AddComponent<FlyEpisodeManager>();
+            var config = ExperimentConfiguration.Default();
+            config.EpisodeDurationSeconds = 120f;
+            episode.Configure(config);
+            episode.StartEpisode();
+            SetEpisodeTime(episode, 120f);
+            InvokeFixedUpdate(episode);
+            Assert.IsFalse(episode.EpisodeActive);
+            Object.DestroyImmediate(go);
+        }
+
+        private static void SetEpisodeTime(FlyEpisodeManager episode, float seconds)
+        {
+            var field = typeof(FlyEpisodeManager).GetField(
+                "<EpisodeTime>k__BackingField",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(field);
+            field.SetValue(episode, seconds);
+        }
+
+        private static void InvokeFixedUpdate(FlyEpisodeManager episode)
+        {
+            var method = typeof(FlyEpisodeManager).GetMethod(
+                "FixedUpdate",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(method);
+            method.Invoke(episode, null);
+        }
+    }
 }

@@ -41,7 +41,9 @@ class VisualThinkerConfig:
     model: str = "qwen2.5vl:7b"
     # Ollama ignores the key, but the OpenAI-style client still sends one.
     api_key: str = "ollama"
-    timeout_seconds: float = 30.0
+    timeout_seconds: float = 300.0
+    # Ollama keep_alive for the vision model (e.g. "5m"); None omits the field.
+    keep_alive: str | None = "5m"
     # When true, skip the network and infer a heuristic insight from novelty
     # cues (used by tests and when no local server is running).
     mock: bool = True
@@ -141,7 +143,7 @@ class OllamaVisionClient:
         for frame in images:
             url = _frame_to_png_b64(frame, self.config.image_size)
             content.append({"type": "image_url", "image_url": {"url": url}})
-        payload = {
+        payload: dict[str, Any] = {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system},
@@ -150,6 +152,8 @@ class OllamaVisionClient:
             "temperature": 0.2,
             "stream": False,
         }
+        if self.config.keep_alive is not None:
+            payload["keep_alive"] = self.config.keep_alive
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",

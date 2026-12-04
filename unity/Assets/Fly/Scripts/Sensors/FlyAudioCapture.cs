@@ -10,28 +10,35 @@ namespace FlySimulation.Fly.Sensors
     public sealed class FlyAudioCapture : MonoBehaviour
     {
         public const int BandCount = 16;
+        public const int AnalyzeWindow = 1024;
 
         [SerializeField] private int ringSeconds = 1;
         [SerializeField] private float voicedThreshold = 0.04f;
+        [SerializeField] private int analyzeEveryFrames = 2;
 
         private float[] _ring;
         private int _write;
         private readonly float[] _bands = new float[BandCount];
+        private readonly float[] _analyzeScratch = new float[AnalyzeWindow];
         private float _rms;
         private float _voiced;
         private readonly object _lock = new object();
         private float[] _listenerScratch;
+        private int _filterWrites;
+        private int _framesSinceAnalyze;
 
         public float Rms => _rms;
         public float Voiced => _voiced;
+
+        /// <summary>Allocating snapshot — prefer <see cref="CopyBands"/> on the hot path.</summary>
         public float[] Bands => (float[])_bands.Clone();
 
         private void Awake()
         {
             ClaimExclusiveListener();
-            int samples = Mathf.Max(1024, AudioSettings.outputSampleRate * Mathf.Max(1, ringSeconds));
+            int samples = Mathf.Max(AnalyzeWindow, AudioSettings.outputSampleRate * Mathf.Max(1, ringSeconds));
             _ring = new float[samples];
-            _listenerScratch = new float[1024];
+            _listenerScratch = new float[AnalyzeWindow];
         }
 
         private void OnEnable()
@@ -85,13 +92,22 @@ namespace FlySimulation.Fly.Sensors
                     _ring[_write] = s;
                     _write = (_write + 1) % _ring.Length;
                 }
+
+                _filterWrites++;
             }
         }
 
         private void LateUpdate()
         {
-            // Backup path if filter callback is sparse: pull listener PCM.
-            if (_listenerScratch != null && _listenerScratch.Length > 0)
+            // Only fall back to GetOutputData when the filter callback is quiet.
+            bool needBackup;
+            lock (_lock)
+            {
+                needBackup = _filterWrites == 0;
+                _filterWrites = 0;
+            }
+
+            if (needBackup && _listenerScratch != null && _listenerScratch.Length > 0)
             {
                 try
                 {
@@ -114,7 +130,13 @@ namespace FlySimulation.Fly.Sensors
                 }
             }
 
-            Analyze();
+            _framesSinceAnalyze++;
+            int every = Mathf.Max(1, analyzeEveryFrames);
+            if (_framesSinceAnalyze >= every)
+            {
+                _framesSinceAnalyze = 0;
+                Analyze();
+            }
         }
 
         /// <summary>EditMode / tests: inject samples into the ring buffer.</summary>
@@ -127,7 +149,7 @@ namespace FlySimulation.Fly.Sensors
 
             if (_ring == null)
             {
-                _ring = new float[Mathf.Max(1024, mono.Length * 2)];
+                _ring = new float[Mathf.Max(AnalyzeWindow, mono.Length * 2)];
             }
 
             lock (_lock)
@@ -142,9 +164,9 @@ namespace FlySimulation.Fly.Sensors
             Analyze();
         }
 
-        public void CopyObservation(float[] buffer, int offset)
+        public void CopyBands(float[] buffer, int offset = 0)
         {
-            if (buffer == null || offset + BandCount + 2 > buffer.Length)
+            if (buffer == null || offset + BandCount > buffer.Length)
             {
                 return;
             }
@@ -153,7 +175,16 @@ namespace FlySimulation.Fly.Sensors
             {
                 buffer[offset + i] = _bands[i];
             }
+        }
 
+        public void CopyObservation(float[] buffer, int offset)
+        {
+            if (buffer == null || offset + BandCount + 2 > buffer.Length)
+            {
+                return;
+            }
+
+            CopyBands(buffer, offset);
             buffer[offset + BandCount] = _rms;
             buffer[offset + BandCount + 1] = _voiced;
         }
@@ -165,14 +196,17 @@ namespace FlySimulation.Fly.Sensors
                 return;
             }
 
-            float[] snap;
+            int win = Mathf.Min(AnalyzeWindow, _ring.Length);
+            int start;
             lock (_lock)
             {
-                snap = (float[])_ring.Clone();
+                start = (_write - win + _ring.Length) % _ring.Length;
+                for (int i = 0; i < win; i++)
+                {
+                    _analyzeScratch[i] = _ring[(start + i) % _ring.Length];
+                }
             }
 
-            int win = Mathf.Min(1024, snap.Length);
-            int start = (_write - win + snap.Length) % snap.Length;
             double sumSq = 0.0;
             for (int b = 0; b < BandCount; b++)
             {
@@ -181,7 +215,7 @@ namespace FlySimulation.Fly.Sensors
 
             for (int i = 0; i < win; i++)
             {
-                float s = snap[(start + i) % snap.Length];
+                float s = _analyzeScratch[i];
                 sumSq += s * s;
                 int band = (i * BandCount) / win;
                 if (band >= BandCount)

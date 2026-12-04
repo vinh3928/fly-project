@@ -24,10 +24,12 @@ namespace FlySimulation.Fly.DebugViz
         [SerializeField] private Color routeColor = new Color(0.25f, 0.95f, 1f, 0.95f);
         [SerializeField] private Color scanColor = new Color(0.25f, 0.95f, 1f, 0.95f);
         [SerializeField] private Color currentColor = new Color(0.25f, 0.95f, 1f, 0.95f);
+        [SerializeField] private int poseEveryFixed = 10;
 
         private LineRenderer _line;
         private Transform _marker;
         private MeshRenderer _markerRenderer;
+        private int _poseTick;
 #if UNITY_MLAGENTS
         private RoutePathDebugChannel _channel;
 #endif
@@ -97,7 +99,14 @@ namespace FlySimulation.Fly.DebugViz
 
         private void FixedUpdate()
         {
-            // Pose must be queued before Academy communicates on the Python step.
+            // Pose before Academy step — throttled to ~decision rate (not 200 Hz).
+            _poseTick++;
+            int every = Mathf.Max(1, poseEveryFixed);
+            if (_poseTick % every != 0)
+            {
+                return;
+            }
+
             _channel?.SendFlyPose();
         }
 #endif

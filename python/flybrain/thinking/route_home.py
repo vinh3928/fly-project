@@ -1,14 +1,14 @@
-"""Follow remembered ADJACENT places back into the box when hungry.
+"""Follow remembered ADJACENT places back to food when hungry.
 
 Sugar chemotaxis aims straight at the food through walls. This tracker instead
-walks the place graph (opening-aware shortest path) to a home place:
+walks the place graph (opening-aware shortest path) to a food home:
 
 1. Prefer reachable contact sugar / enclosed sugar puddle when known.
-2. Else reverse-path to the session trail smell peak — including outdoor
-   ``odor_plume`` / ``outside`` places where the plume peaked (not permanent
-   bookmarks; trail-only so a distant stale puddle cannot beat a nearby plume).
-3. Else bookmarked enclosed smell site, graph sugar_smell, or the chamber place
-   left just before the fly first stepped ``outside``.
+2. Else reverse-path / bookmark to the sugar plume peak (``odor_plume`` /
+   ``outside`` with ``sugar_smell``) — the remembered food site, not the box.
+3. Else bookmarked enclosed smell site or graph ``sugar_smell``.
+4. Optional last resort: chamber place left before stepping ``outside``
+   (off by default — hungry return targets food memory).
 
 While routing, rising smell reinforces the current heading (blend antenna bearing);
 walls outside bias steering toward an opening (chamber entrance) instead of
@@ -65,6 +65,12 @@ DEFAULT_SCAN_SPAN_DEGREES = 360.0
 DEFAULT_SCAN_TURN = 0.12
 DEFAULT_SCAN_LANDMARK_OPENING = 0.35
 DEFAULT_SCAN_LANDMARK_NOVELTY = 0.25
+# Stop zero-forward spinning after this much cumulative yaw (one full circle).
+DEFAULT_SCAN_MAX_DEGREES = 360.0
+# Crawl forward while escaping a dead scan / wall-pressed scan.
+DEFAULT_SCAN_ESCAPE_FORWARD = 0.35
+DEFAULT_SCAN_ESCAPE_TURN = 0.55
+DEFAULT_SCAN_ESCAPE_TICKS = 8
 # Once a route turn starts, hold its sign until ≥min body yaw AND hops drop
 # (or max yaw if the place graph is thrashing A↔B).
 DEFAULT_MIN_TURN_DEGREES = 180.0
@@ -81,11 +87,18 @@ DEFAULT_COMMIT_ESCAPE_TURN = 0.55
 # Body yaw degrees per mind tick at |turn|=1 with mind_interval≈20 (20×0.02s × 4 rad/s).
 # Using the old 183 (mi=40) drained the 180° budget in ~2 ticks and re-armed the flip.
 DEFAULT_DEG_PER_UNIT_TURN = 90.0
-# Only these labels may become permanent food home from smell / sugar sense.
+# Outdoor rematch often orbits just outside the tight arrive radius — stall breaker.
+DEFAULT_ORBIT_STALL_TICKS = 12
+DEFAULT_ORBIT_FORCE_ARRIVE_M = 0.32
+DEFAULT_ORBIT_ESCAPE_TICKS = 6
+DEFAULT_ORBIT_ESCAPE_FORWARD = 0.55
+DEFAULT_ORBIT_ESCAPE_TURN = 0.35
+DEFAULT_ORBIT_CLEAR_AFTER = 2
+# Enclosed labels that may become permanent food home from smell / sugar sense.
 _FOOD_HOME_LABELS = frozenset({"puddle", "place"})
-# Session-trail reverse may also target where an outdoor plume peaked.
+# Outdoor plume labels: trail reverse + optional permanent sugar_smell bookmark.
 _TRAIL_PLUME_LABELS = frozenset({"outside", "odor_plume"})
-# Chamber return targets (odor_plume is often outside the box — excluded).
+# Chamber return targets (only when chamber_fallback is enabled).
 _CHAMBER_LABELS = frozenset({"place", "puddle", "wall"})
 
 
@@ -112,10 +125,14 @@ class RouteHomeConfig:
     graph_food_enabled: bool = True
     graph_food_min: float = 0.05
     prefer_first_food: bool = True  # earliest sugar experience over strongest smell
-    # Reverse-path to outdoor/odor_plume session-trail smell peaks (not bookmarks).
+    # Reverse-path to outdoor/odor_plume session-trail smell peaks.
     trail_plume_home: bool = True
     # Outdoor plume must be at least this strong to become a trail reverse target.
     trail_plume_smell_min: float = DEFAULT_BOOKMARK_SUGAR_SMELL
+    # Permanently bookmark outdoor/odor_plume places with strong sugar_smell as home.
+    bookmark_plume_home: bool = True
+    # Last-resort return to the enclosed chamber place (off → food memory only).
+    chamber_fallback: bool = False
     # Hungry but no home / unreachable / missing edge → body spins for landmarks.
     landmark_scan: bool = True
     scan_step_degrees: float = DEFAULT_SCAN_STEP_DEGREES
@@ -123,6 +140,11 @@ class RouteHomeConfig:
     scan_turn: float = DEFAULT_SCAN_TURN
     scan_landmark_opening: float = DEFAULT_SCAN_LANDMARK_OPENING
     scan_landmark_novelty: float = DEFAULT_SCAN_LANDMARK_NOVELTY
+    # Cap zero-forward scans so missing_edge cannot spin forever against a wall.
+    scan_max_degrees: float = DEFAULT_SCAN_MAX_DEGREES
+    scan_escape_forward: float = DEFAULT_SCAN_ESCAPE_FORWARD
+    scan_escape_turn: float = DEFAULT_SCAN_ESCAPE_TURN
+    scan_escape_ticks: int = DEFAULT_SCAN_ESCAPE_TICKS
     # Hold turn sign until ≥min yaw and hops progress (0 disables). Cap at max.
     min_turn_degrees: float = DEFAULT_MIN_TURN_DEGREES
     max_turn_degrees: float = DEFAULT_MAX_TURN_DEGREES
@@ -134,7 +156,14 @@ class RouteHomeConfig:
     # Prefer Unity world XYZ bearing to the next place over remembered edge turns.
     world_steer: bool = True
     world_steer_gain: float = 1.0
-    world_arrive_m: float = 0.08  # checkpoint radius in XZ (meters)
+    world_arrive_m: float = 0.15  # checkpoint radius in XZ (meters)
+    # When hops stall (outdoor rematch / orbit), soft-consume or crawl-escape.
+    orbit_stall_ticks: int = DEFAULT_ORBIT_STALL_TICKS
+    orbit_force_arrive_m: float = DEFAULT_ORBIT_FORCE_ARRIVE_M
+    orbit_escape_ticks: int = DEFAULT_ORBIT_ESCAPE_TICKS
+    orbit_escape_forward: float = DEFAULT_ORBIT_ESCAPE_FORWARD
+    orbit_escape_turn: float = DEFAULT_ORBIT_ESCAPE_TURN
+    orbit_clear_after: int = DEFAULT_ORBIT_CLEAR_AFTER  # drop locked home after N escapes
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> RouteHomeConfig:
@@ -356,6 +385,8 @@ class RouteHomeTracker:
     _active_food_value: float = field(default=0.0, init=False, repr=False)
     _scan_side: float = field(default=1.0, init=False, repr=False)
     _scan_yaw_degrees: float = field(default=0.0, init=False, repr=False)
+    _scan_yaw_total: float = field(default=0.0, init=False, repr=False)
+    _scan_escape_ticks_left: int = field(default=0, init=False, repr=False)
     _prev_scan_opening: float | None = field(default=None, init=False, repr=False)
     _commit_sign: float = field(default=0.0, init=False, repr=False)
     _commit_yaw: float = field(default=0.0, init=False, repr=False)
@@ -363,6 +394,11 @@ class RouteHomeTracker:
     _commit_degrees_left: float = field(default=0.0, init=False, repr=False)
     _escape_ticks_left: int = field(default=0, init=False, repr=False)
     _commit_escaped_this_tick: bool = field(default=False, init=False, repr=False)
+    _stall_hops: int | None = field(default=None, init=False, repr=False)
+    _stall_ticks: int = field(default=0, init=False, repr=False)
+    _stall_best_dist: float | None = field(default=None, init=False, repr=False)
+    _orbit_escape_ticks_left: int = field(default=0, init=False, repr=False)
+    _orbit_escape_count: int = field(default=0, init=False, repr=False)
     _state: RouteHomeState = field(default_factory=RouteHomeState, init=False)
 
     @property
@@ -389,11 +425,21 @@ class RouteHomeTracker:
         self._clear_active_route()
         self._reset_scan()
         self._stop_turn_commit()
+        self._reset_orbit_stall()
         self._state = RouteHomeState()
+
+    def _reset_orbit_stall(self) -> None:
+        self._stall_hops = None
+        self._stall_ticks = 0
+        self._stall_best_dist = None
+        self._orbit_escape_ticks_left = 0
+        self._orbit_escape_count = 0
 
     def _reset_scan(self) -> None:
         self._scan_side = 1.0
         self._scan_yaw_degrees = 0.0
+        self._scan_yaw_total = 0.0
+        self._scan_escape_ticks_left = 0
         self._prev_scan_opening = None
 
     def _reset_turn_commit(self) -> None:
@@ -584,6 +630,29 @@ class RouteHomeTracker:
         opening = self._opening_on_place(place, signals)
         return opening < float(self.config.max_opening_for_home)
 
+    def _plume_food_value(self, place: PlaceNode | None) -> float:
+        """Best sugar / sugar_smell strength remembered on a place (0 if none)."""
+        if place is None:
+            return 0.0
+        senses = (place.props or {}).get("senses") or {}
+        best = 0.0
+        for key in ("sugar", "sugar_smell"):
+            raw = senses.get(key)
+            if isinstance(raw, dict):
+                best = max(best, float(raw.get("value", 0.0) or 0.0))
+            elif raw is not None:
+                best = max(best, float(raw or 0.0))
+        return best
+
+    def _is_plume_food_home(self, place: PlaceNode | None, label: str = "") -> bool:
+        """Outdoor/odor_plume with enough sugar_smell to count as food home."""
+        if not bool(self.config.bookmark_plume_home):
+            return False
+        lab = self._place_label(place, label)
+        if lab not in _TRAIL_PLUME_LABELS:
+            return False
+        return self._plume_food_value(place) >= float(self.config.bookmark_sugar_smell)
+
     def _is_valid_home_node(
         self,
         store: PlaceGraphStore,
@@ -591,11 +660,13 @@ class RouteHomeTracker:
         *,
         require_food_label: bool,
     ) -> bool:
-        """Permanent / chamber homes: enclosed only (never outdoor plume bookmarks)."""
+        """Permanent food homes (enclosed or bookmarked plume) / chamber anchors."""
         node = store.get(place_id)
         if node is None:
             return False
         lab = self._place_label(node)
+        if require_food_label and self._is_plume_food_home(node, lab):
+            return True
         if lab in _TRAIL_PLUME_LABELS or lab == "outside":
             return False
         if require_food_label and lab not in _FOOD_HOME_LABELS:
@@ -686,7 +757,7 @@ class RouteHomeTracker:
 
         self._record_trail(place, lab, signals)
 
-        # Food home: only enclosed puddle/place — never outdoor odor_plume (last run's bug).
+        # Food home: enclosed puddle/place, or outdoor sugar plume when enabled.
         if self._is_enclosed_food_site(place, lab, signals):
             if lab == "puddle" and self._sugar_on_place(place) > 0.0:
                 self._home_place_id = place_id
@@ -694,22 +765,46 @@ class RouteHomeTracker:
                 self._home_place_id = place_id
             elif sugar_smell >= float(self.config.bookmark_sugar_smell):
                 self._home_place_id = place_id
-
-        # Chamber anchors: enclosed place/puddle/wall only (not odor_plume).
-        if lab in _CHAMBER_LABELS and self._opening_on_place(place, signals) < float(
-            self.config.max_opening_for_home
+        elif (
+            bool(self.config.bookmark_plume_home)
+            and lab in _TRAIL_PLUME_LABELS
+            and sugar_smell >= float(self.config.bookmark_sugar_smell)
         ):
-            if self._chamber_anchor_id is None:
-                self._chamber_anchor_id = place_id
+            self._home_place_id = place_id
+            # Persist sugar_smell on the place so graph_food / valid-home can find it later.
+            props = dict(place.props or {})
+            senses = dict(props.get("senses") or {})
+            prev = senses.get("sugar_smell")
+            prev_v = (
+                float(prev.get("value", 0.0) or 0.0)
+                if isinstance(prev, dict)
+                else float(prev or 0.0)
+            )
+            if sugar_smell >= prev_v:
+                senses["sugar_smell"] = {"value": float(sugar_smell)}
+                props["senses"] = senses
+                place.props = props
 
-        # First step onto outside this outing → remember the previous chamber place.
-        if label == "outside" and self._last_label != "outside" and self._last_place_id is not None:
-            if self._chamber_anchor_id is None and self._last_label in _CHAMBER_LABELS:
-                self._chamber_anchor_id = self._last_place_id
+        # Chamber anchors only matter when chamber_fallback is on.
+        if bool(self.config.chamber_fallback):
+            if lab in _CHAMBER_LABELS and self._opening_on_place(place, signals) < float(
+                self.config.max_opening_for_home
+            ):
+                if self._chamber_anchor_id is None:
+                    self._chamber_anchor_id = place_id
 
-        # Run started already outside: adopt a reachable interior place from the graph.
-        if label == "outside" and self._chamber_anchor_id is None and store is not None:
-            self._chamber_anchor_id = self._find_chamber_in_graph(store, place_id)
+            # First step onto outside this outing → remember the previous chamber place.
+            if (
+                label == "outside"
+                and self._last_label != "outside"
+                and self._last_place_id is not None
+            ):
+                if self._chamber_anchor_id is None and self._last_label in _CHAMBER_LABELS:
+                    self._chamber_anchor_id = self._last_place_id
+
+            # Run started already outside: adopt a reachable interior place from the graph.
+            if label == "outside" and self._chamber_anchor_id is None and store is not None:
+                self._chamber_anchor_id = self._find_chamber_in_graph(store, place_id)
 
         self._last_place_id = place_id
         self._last_label = label
@@ -739,11 +834,123 @@ class RouteHomeTracker:
         self._path_cache_key = None
         self._path_cache = None
 
+    def _next_checkpoint_dist(
+        self,
+        store: PlaceGraphStore,
+        next_id: int | str,
+        signals: dict[str, Any],
+    ) -> float | None:
+        fly_xyz, _ = _fly_pose_from_signals(signals)
+        target = _world_xyz_of(store.get(next_id))
+        if fly_xyz is None or target is None:
+            return None
+        return float(np.sqrt(max(0.0, _xz_dist_sq(fly_xyz, target))))
+
+    def _note_route_progress(self, hops_left: int, dist: float | None) -> None:
+        """Count mind ticks with no hop drop / no approach toward the next XYZ."""
+        if self._stall_hops is None or int(hops_left) < int(self._stall_hops):
+            self._stall_hops = int(hops_left)
+            self._stall_ticks = 0
+            self._stall_best_dist = dist
+            return
+        self._stall_ticks += 1
+        if dist is not None:
+            best = self._stall_best_dist
+            if best is None or dist < float(best) - 0.02:
+                self._stall_best_dist = dist
+                self._stall_ticks = max(0, int(self._stall_ticks) - 1)
+
+    def _begin_orbit_escape(
+        self,
+        signals: dict[str, Any],
+        *,
+        reason: str,
+        home_id: int | str | None,
+        next_id: int | str | None,
+        hops_left: int,
+        path: list[int | str],
+        edge_dicts: list[dict[str, Any]],
+        smell_delta: float,
+        food_kind: str,
+        food_value: float,
+        home_reason: str,
+    ) -> RouteHomeState:
+        """Crawl out of a hop-stall orbit; eventually drop the locked home."""
+        self._stop_turn_commit()
+        self._orbit_escape_count = int(self._orbit_escape_count) + 1
+        self._orbit_escape_ticks_left = max(1, int(self.config.orbit_escape_ticks))
+        self._stall_ticks = 0
+        if int(self._orbit_escape_count) >= max(1, int(self.config.orbit_clear_after)):
+            self._clear_path_cache()
+            self._clear_active_route()
+            self._orbit_escape_count = 0
+            reason = "orbit_clear"
+        return self._emit_orbit_escape(
+            signals,
+            reason=reason,
+            home_id=home_id,
+            next_id=next_id,
+            hops_left=hops_left,
+            path=path,
+            edge_dicts=edge_dicts,
+            smell_delta=smell_delta,
+            food_kind=food_kind,
+            food_value=food_value,
+            home_reason=home_reason,
+        )
+
+    def _emit_orbit_escape(
+        self,
+        signals: dict[str, Any],
+        *,
+        reason: str,
+        home_id: int | str | None,
+        next_id: int | str | None,
+        hops_left: int,
+        path: list[int | str],
+        edge_dicts: list[dict[str, Any]],
+        smell_delta: float,
+        food_kind: str,
+        food_value: float,
+        home_reason: str,
+    ) -> RouteHomeState:
+        if self._orbit_escape_ticks_left > 0:
+            self._orbit_escape_ticks_left -= 1
+        sugar_bearing = float(signals.get("sugar_bearing", 0.0) or 0.0)
+        opening_bearing = float(signals.get("opening_bearing", 0.0) or 0.0)
+        cap = float(np.clip(float(self.config.orbit_escape_turn), 0.0, ROUTE_TURN_MAX))
+        if abs(sugar_bearing) >= EDGE_TURN_MIN:
+            turn = float(np.clip(sugar_bearing, -cap, cap))
+        elif abs(opening_bearing) >= EDGE_TURN_MIN:
+            turn = float(np.clip(OPENING_TURN_GAIN * opening_bearing, -cap, cap))
+        else:
+            turn = 0.0
+        forward = float(np.clip(float(self.config.orbit_escape_forward), 0.0, 1.0))
+        mode = "off" if reason == "orbit_clear" else "route"
+        self._state = RouteHomeState(
+            mode=mode,
+            turn=turn if mode == "route" else None,
+            forward=forward if mode == "route" else 0.0,
+            home_id=None if reason == "orbit_clear" else home_id,
+            next_id=next_id if mode == "route" else None,
+            hops_left=hops_left if mode == "route" else 0,
+            path=list(path) if mode == "route" else [],
+            path_edges=list(edge_dicts) if mode == "route" else [],
+            reason=reason or home_reason or "orbit_escape",
+            smell_delta=smell_delta,
+            food_kind=food_kind,
+            food_value=food_value,
+        )
+        return self._state
+
     def _clear_active_route(self) -> None:
         self._active_home_id = None
         self._active_home_reason = ""
         self._active_food_kind = ""
         self._active_food_value = 0.0
+        self._stall_hops = None
+        self._stall_ticks = 0
+        self._stall_best_dist = None
 
     def _commit_active_home(
         self,
@@ -998,12 +1205,14 @@ class RouteHomeTracker:
         for hit in ordered:
             place = hit.place
             lab = self._place_label(place)
-            # Contact sugar / puddle always OK; smell homes must be enclosed food sites.
+            # Contact sugar / puddle always OK; smell homes: enclosed OR bookmarked plume.
             if hit.kind == "sugar" or lab == "puddle":
                 if lab in _TRAIL_PLUME_LABELS:
                     continue
                 if self._opening_on_place(place) >= float(self.config.max_opening_for_home):
                     continue
+            elif self._is_plume_food_home(place, lab):
+                pass
             elif not self._is_enclosed_food_site(place, lab):
                 continue
             if not self._reachable(store, current_id, place.id):
@@ -1062,8 +1271,8 @@ class RouteHomeTracker:
                 continue
             if not self._reachable(store, current_id, place_id):
                 continue
-            # Outdoor plume is trail-only — never a permanent bookmark.
-            if not is_plume:
+            # Bookmark food homes (enclosed always; plume when bookmark_plume_home).
+            if not is_plume or bool(self.config.bookmark_plume_home):
                 self._home_place_id = place_id
             self._peak_smell_id = place_id
             self._peak_smell = max(self._peak_smell, smell)
@@ -1128,7 +1337,18 @@ class RouteHomeTracker:
 
         if self._home_place_id is not None:
             if self._reachable(store, current_id, self._home_place_id):
-                return self._home_place_id, "bookmarked_home", "", 0.0
+                home_node = store.get(self._home_place_id)
+                kind = (
+                    "sugar_smell"
+                    if self._is_plume_food_home(home_node)
+                    else ("sugar" if self._sugar_on_place(home_node) > 0.0 else "")
+                )
+                value = (
+                    self._plume_food_value(home_node)
+                    if kind == "sugar_smell"
+                    else float(self._sugar_on_place(home_node))
+                )
+                return self._home_place_id, "bookmarked_home", kind, value
             # New outdoor place ids often aren't ADJACENT-linked yet; keep steering
             # along the remembered checkpoint path instead of dropping into scan.
             if bool(self.config.world_steer) and self._has_checkpoint_route(self._home_place_id):
@@ -1136,20 +1356,21 @@ class RouteHomeTracker:
                 return (
                     self._home_place_id,
                     "checkpoint_home",
-                    "sugar" if self._sugar_on_place(home_node) > 0.0 else "",
-                    float(self._sugar_on_place(home_node)),
+                    "sugar" if self._sugar_on_place(home_node) > 0.0 else "sugar_smell",
+                    float(self._sugar_on_place(home_node) or self._plume_food_value(home_node)),
                 )
-        if self._chamber_anchor_id is not None:
-            if not self._is_valid_home_node(
-                store, self._chamber_anchor_id, require_food_label=False
-            ):
-                self._chamber_anchor_id = None
-            elif self._reachable(store, current_id, self._chamber_anchor_id):
-                return self._chamber_anchor_id, "chamber_anchor", "", 0.0
-        alt = self._find_chamber_in_graph(store, current_id)
-        if alt is not None and self._reachable(store, current_id, alt):
-            self._chamber_anchor_id = alt
-            return alt, "chamber_graph", "", 0.0
+        if bool(self.config.chamber_fallback):
+            if self._chamber_anchor_id is not None:
+                if not self._is_valid_home_node(
+                    store, self._chamber_anchor_id, require_food_label=False
+                ):
+                    self._chamber_anchor_id = None
+                elif self._reachable(store, current_id, self._chamber_anchor_id):
+                    return self._chamber_anchor_id, "chamber_anchor", "", 0.0
+            alt = self._find_chamber_in_graph(store, current_id)
+            if alt is not None and self._reachable(store, current_id, alt):
+                self._chamber_anchor_id = alt
+                return alt, "chamber_graph", "", 0.0
         return None, "", "", 0.0
 
     def _scan_step_degrees(self) -> float:
@@ -1186,6 +1407,58 @@ class RouteHomeTracker:
         has_open = max(opening, edge_open) >= float(self.config.entrance_opening_min)
         return not has_turn and not has_open
 
+    def _scan_escape_turn(self, signals: dict[str, Any]) -> float:
+        """Steer while leaving a dead scan: sugar bearing, opening, else soft right."""
+        sugar_smell = float(signals.get("sugar_smell", 0.0) or 0.0)
+        sugar_bearing = float(signals.get("sugar_bearing", 0.0) or 0.0)
+        if (
+            sugar_smell >= float(self.config.trail_smell_min)
+            and abs(sugar_bearing) >= EDGE_TURN_MIN
+        ):
+            return float(np.clip(sugar_bearing, -ROUTE_TURN_MAX, ROUTE_TURN_MAX))
+        opening = float(signals.get("opening_strength", 0.0) or 0.0)
+        opening_bearing = float(signals.get("opening_bearing", 0.0) or 0.0)
+        if opening >= 0.1 and abs(opening_bearing) >= EDGE_TURN_MIN:
+            return float(
+                np.clip(OPENING_TURN_GAIN * opening_bearing, -ROUTE_TURN_MAX, ROUTE_TURN_MAX)
+            )
+        cap = float(np.clip(float(self.config.scan_escape_turn), EDGE_TURN_MIN, ROUTE_TURN_MAX))
+        side = 1.0 if float(self._scan_side) >= 0.0 else -1.0
+        return float(side * cap)
+
+    def _scan_escape(
+        self,
+        signals: dict[str, Any],
+        *,
+        reason: str,
+        home_id: int | str | None = None,
+        food_kind: str = "",
+        food_value: float = 0.0,
+    ) -> RouteHomeState:
+        """Crawl out of a stuck scan; drop path cache so the next tick can replan."""
+        self._clear_path_cache()
+        ticks = max(1, int(self.config.scan_escape_ticks))
+        if self._scan_escape_ticks_left <= 0:
+            self._scan_escape_ticks_left = ticks
+        self._scan_escape_ticks_left -= 1
+        turn = self._scan_escape_turn(signals)
+        forward = float(np.clip(float(self.config.scan_escape_forward), 0.0, 1.0))
+        # Allow a fresh scan after the crawl window if still stuck.
+        if self._scan_escape_ticks_left <= 0:
+            self._scan_yaw_degrees = 0.0
+            self._scan_yaw_total = 0.0
+        self._state = RouteHomeState(
+            mode="route",
+            turn=turn,
+            forward=forward,
+            home_id=home_id,
+            reason=reason,
+            food_kind=food_kind,
+            food_value=food_value,
+            scan_yaw_degrees=float(self._scan_yaw_degrees),
+        )
+        return self._state
+
     def _landmark_scan(
         self,
         signals: dict[str, Any],
@@ -1198,7 +1471,9 @@ class RouteHomeTracker:
         """Spin the body in 10–20° steps through a full circle when memory fails.
 
         Head leads by about one step in Unity while the thorax yaws continuously
-        (not a ±span zigzag), so both body and eyes sweep landmarks.
+        (not a ±span zigzag), so both body and eyes sweep landmarks. After
+        ``scan_max_degrees`` of cumulative yaw — or when pressed into a wall with
+        no opening — break into a crawl escape so missing_edge cannot spin forever.
         """
         if not bool(self.config.landmark_scan):
             self._reset_scan()
@@ -1209,7 +1484,19 @@ class RouteHomeTracker:
                 food_kind=food_kind,
                 food_value=food_value,
             )
+
+        # Finish an in-progress crawl escape before re-arming the spin.
+        if self._scan_escape_ticks_left > 0:
+            return self._scan_escape(
+                signals,
+                reason="scan_escape",
+                home_id=home_id,
+                food_kind=food_kind,
+                food_value=food_value,
+            )
+
         opening = float(signals.get("opening_strength", 0.0) or 0.0)
+        wall = float(signals.get("wall_hazard", 0.0) or 0.0)
         if self._landmark_visible(signals):
             self._prev_scan_opening = opening
             # Hold still this tick so place-split / re-route can catch the landmark.
@@ -1225,11 +1512,34 @@ class RouteHomeTracker:
             )
             return self._state
 
+        # Wall-pressed with no usable opening: do not zero-forward spin into it.
+        if wall >= float(self.config.wall_avoid) and opening < float(
+            self.config.entrance_opening_min
+        ):
+            return self._scan_escape(
+                signals,
+                reason="scan_wall",
+                home_id=home_id,
+                food_kind=food_kind,
+                food_value=food_value,
+            )
+
         step = self._scan_step_degrees()
         span = max(step, float(self.config.scan_span_degrees))
-        # Continuous one-way spin; wrap after a full circle and keep scanning.
+        max_yaw = max(step, float(self.config.scan_max_degrees))
+        if float(self._scan_yaw_total) + step > max_yaw + 1e-6:
+            return self._scan_escape(
+                signals,
+                reason="scan_exhausted",
+                home_id=home_id,
+                food_kind=food_kind,
+                food_value=food_value,
+            )
+
+        # Continuous one-way spin; wrap display yaw after a full circle.
         self._scan_side = 1.0
-        self._scan_yaw_degrees = (float(self._scan_yaw_degrees) + step) % span
+        self._scan_yaw_total = float(self._scan_yaw_total) + step
+        self._scan_yaw_degrees = float(self._scan_yaw_total) % span
         turn = float(np.clip(float(self.config.scan_turn), 0.0, ROUTE_TURN_MAX))
         self._prev_scan_opening = opening
         self._state = RouteHomeState(
@@ -1482,15 +1792,102 @@ class RouteHomeTracker:
 
         next_id = path[1]
         hop = hops[0] if hops else None
-        if self._edge_missing(hop, signals) and smell_delta < float(self.config.rise_eps):
-            self._stop_turn_commit()
-            return self._landmark_scan(
+        dist = self._next_checkpoint_dist(store, next_id, signals)
+        self._note_route_progress(hops_left, dist)
+
+        # Finish an in-progress orbit crawl before re-arming a hard commit turn.
+        if self._orbit_escape_ticks_left > 0:
+            return self._emit_orbit_escape(
                 signals,
-                reason="missing_edge",
+                reason="orbit_escape",
                 home_id=home_id,
+                next_id=next_id,
+                hops_left=hops_left,
+                path=path,
+                edge_dicts=edge_dicts,
+                smell_delta=smell_delta,
                 food_kind=food_kind,
                 food_value=food_value,
+                home_reason=home_reason or "route",
             )
+
+        stall_lim = max(1, int(self.config.orbit_stall_ticks))
+        if int(self._stall_ticks) >= stall_lim:
+            force_r = float(self.config.orbit_force_arrive_m)
+            if dist is not None and dist <= force_r and len(path) >= 2:
+                # Soft-consume the checkpoint the fly is orbiting just outside arrive_m.
+                path = list(path[1:])
+                hops = list(hops[1:]) if hops else []
+                path, hops = self._store_path_cache(current_id, home_id, path, hops)
+                edge_dicts = [h.to_dict() for h in hops]
+                hops_left = max(0, len(path) - 1)
+                self._stall_hops = hops_left
+                self._stall_ticks = 0
+                self._stall_best_dist = None
+                self._stop_turn_commit()
+                if hops_left <= 0:
+                    self._reset_scan()
+                    self._state = RouteHomeState(
+                        mode="handoff",
+                        turn=None,
+                        home_id=home_id,
+                        hops_left=0,
+                        path=list(path),
+                        path_edges=edge_dicts,
+                        reason="orbit_arrive",
+                        smell_delta=smell_delta,
+                        food_kind=food_kind,
+                        food_value=food_value,
+                    )
+                    return self._state
+                next_id = path[1]
+                hop = hops[0] if hops else None
+                dist = self._next_checkpoint_dist(store, next_id, signals)
+            else:
+                return self._begin_orbit_escape(
+                    signals,
+                    reason="orbit_escape",
+                    home_id=home_id,
+                    next_id=next_id,
+                    hops_left=hops_left,
+                    path=path,
+                    edge_dicts=edge_dicts,
+                    smell_delta=smell_delta,
+                    food_kind=food_kind,
+                    food_value=food_value,
+                    home_reason=home_reason or "route",
+                )
+
+        if self._edge_missing(hop, signals) and smell_delta < float(self.config.rise_eps):
+            # Near food smell: let sugar_search / chemotaxis finish instead of spinning.
+            if sugar_smell >= float(self.config.handoff_sugar_min):
+                self._reset_scan()
+                self._stop_turn_commit()
+                self._state = RouteHomeState(
+                    mode="handoff",
+                    turn=None,
+                    home_id=home_id,
+                    next_id=next_id,
+                    hops_left=hops_left,
+                    path=list(path),
+                    path_edges=edge_dicts,
+                    reason="missing_edge_sugar",
+                    smell_delta=smell_delta,
+                    food_kind=food_kind,
+                    food_value=food_value,
+                )
+                return self._state
+            # World XYZ to the next place still works even when the edge forgot turn.
+            world_turn = self._world_turn_to_place(store, next_id, signals)
+            if world_turn is None:
+                self._stop_turn_commit()
+                return self._landmark_scan(
+                    signals,
+                    reason="missing_edge",
+                    home_id=home_id,
+                    food_kind=food_kind,
+                    food_value=food_value,
+                )
         self._reset_scan()
         turn = self._steer_for_hop(
             store,

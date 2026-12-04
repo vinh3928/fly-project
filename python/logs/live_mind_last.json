@@ -1,107 +1,347 @@
 {
-  "steps": 24005,
+  "steps": 2401,
   "terminated": true,
   "truncated": false,
   "last": {
-    "stm_id": 98089,
-    "thought_id": 90029,
-    "refined_thought": "Present: energy=0.68, sugar=0.90, bitter=0.00, odor=0.13, survival_risk=0.18, stimuli=['sugar', 'hunger'], maturity=1.00. Judged: reject odor (scores_reject). CONDITIONING: wall\u00d710021 strength=6.65 (conditioned) \"weak wall hazard, prioritize sugar search\"; energy\u00d7317 strength=0.99 (conditioned) \"low energy, conserve\"; odor\u00d737952 strength=0.95 (conditioned) \"strong new odor plume, sample it\". Future hypothesis (L1+L2): act=feed value=0.923 improves=True; weights={'survival': 0.3882566417604685, 'altruism': 0.30587167911976576, 'spiritual': 0.30587167911976576}; confirm: history[feed]=0.03. Refined after critique: forward=0.27 turn=0.72. Critique noted: Counter: strong new odor plume, sample it (risk=odor, fwd\u00d70.70, turn\u0394=+0.10).",
-    "devil_critique": "Counter: strong new odor plume, sample it (risk=odor, fwd\u00d70.70, turn\u0394=+0.10).",
+    "stm_id": 108818,
+    "thought_id": 100563,
+    "refined_thought": "Present: energy=0.59, sugar=0.00, bitter=0.00, odor=0.03, survival_risk=0.21, stimuli=['hunger', 'novelty'], maturity=0.24. Judged: reject odor (scores_reject). CONDITIONING: odor\u00d72985 strength=0.99 (conditioned) \"strong new odor plume, prioritize exploration\"; wall\u00d71 strength=0.80 (emerging) \"wall close ahead\". Future hypothesis (L1+L2): act=feed value=0.979 improves=True; weights={'survival': 0.8326600048000001, 'altruism': 0.08366999759999993, 'spiritual': 0.08366999759999993}; confirm: history[feed]=0.08. Refined after critique: forward=0.29 turn=0.02. Critique noted: Counter: strong new odor plume, prioritize exploration (risk=odor, fwd\u00d70.70, turn\u0394=+0.10).",
+    "devil_critique": "Counter: strong new odor plume, prioritize exploration (risk=odor, fwd\u00d70.70, turn\u0394=+0.10).",
     "intent": {
-      "forward": 0.27397214011526144,
-      "turn": 0.7185112205100018,
+      "forward": 0.2868363559646276,
+      "turn": 0.017939604049776497,
       "height": 0.5,
-      "frequency": 0.513307323819881,
-      "proboscis": 0.904999977350235,
-      "confidence": 0.9308716791197658,
+      "frequency": 0.5322333677439074,
+      "proboscis": 0.7180302654586933,
+      "confidence": 0.8474320973691163,
       "action": [
-        0.27397215366363525,
-        0.7185112237930298,
+        0.2868363559246063,
+        0.017939604818820953,
         0.5,
-        0.5133073329925537,
-        0.9049999713897705
+        0.5322333574295044,
+        0.7180302739143372
       ],
       "future": {
         "chosen_name": "feed",
         "chosen_action": [
           0.25,
-          0.75,
+          0.0,
           0.5,
           0.44999998807907104,
           0.8999999761581421
         ],
         "layer2_override": false,
-        "layer2_reason": "history[feed]=0.03",
+        "layer2_reason": "history[feed]=0.08",
         "priority_weights": {
-          "survival": 0.3882566417604685,
-          "altruism": 0.30587167911976576,
-          "spiritual": 0.30587167911976576
+          "survival": 0.8326600048000001,
+          "altruism": 0.08366999759999993,
+          "spiritual": 0.08366999759999993
         },
         "layer1_values": [
           {
             "name": "feed",
-            "value": 0.9226668790329482,
+            "value": 0.9792222681288059,
             "improves": true,
-            "survival_u": 0.8631873611465096,
-            "altruism_u": 0.37939468659162523,
-            "spiritual_u": 0.3315610957252526
-          },
-          {
-            "name": "turn_left",
-            "value": 0.7331120891467319,
-            "improves": true,
-            "survival_u": 0.8466873611465097,
-            "altruism_u": 0.37939468659162523,
-            "spiritual_u": 0.3364444743972358
-          },
-          {
-            "name": "turn_right",
-            "value": 0.7322236279377421,
-            "improves": true,
-            "survival_u": 0.8466873611465097,
-            "altruism_u": 0.37939468659162523,
-            "spiritual_u": 0.3335397883159794
+            "survival_u": 0.6996185554904165,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3330619668548241
           },
           {
             "name": "forward",
-            "value": 0.7091795522708941,
+            "value": 0.6500388007895308,
             "improves": true,
-            "survival_u": 0.8631873611465096,
-            "altruism_u": 0.37939468659162523,
-            "spiritual_u": 0.33399536172432814
+            "survival_u": 0.6942560556871118,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.34111415473598256
           },
           {
-            "name": "explore",
-            "value": 0.5586196161994467,
+            "name": "turn_left",
+            "value": 0.6350275628546244,
             "improves": true,
-            "survival_u": 0.8532873627200722,
-            "altruism_u": 0.37939468659162523,
-            "spiritual_u": 0.3342888088715168
+            "survival_u": 0.6963185556871118,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3427489628987054
           },
           {
-            "name": "court",
-            "value": 0.41570731763126406,
-            "improves": false,
-            "survival_u": 0.8400873635068535,
-            "altruism_u": 0.37939468659162523,
-            "spiritual_u": 0.3333929202181559
+            "name": "turn_right",
+            "value": 0.6348494154017137,
+            "improves": true,
+            "survival_u": 0.6963185556871118,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.34061979523979896
+          },
+          {
+            "name": "e1e86648_move",
+            "value": 0.6167334733072893,
+            "improves": true,
+            "survival_u": 0.7016194950583391,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3406384293566313
+          },
+          {
+            "name": "pivot_back_pause",
+            "value": 0.6166626725544515,
+            "improves": true,
+            "survival_u": 0.7016810554904164,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3391796070068286
+          },
+          {
+            "name": "move_7fd6571c",
+            "value": 0.6166234737269235,
+            "improves": true,
+            "survival_u": 0.7015606627136236,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.33990922842819044
+          },
+          {
+            "name": "move_e62f6d30",
+            "value": 0.6165732395306682,
+            "improves": true,
+            "survival_u": 0.7016810554904164,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.33811072895796296
+          },
+          {
+            "name": "turn_right_crouch_turn_left",
+            "value": 0.6164107025002777,
+            "improves": true,
+            "survival_u": 0.7013745105858193,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3392187802786531
+          },
+          {
+            "name": "_move_21e818c3",
+            "value": 0.6164094421836495,
+            "improves": true,
+            "survival_u": 0.7012177936141611,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3407633200354558
+          },
+          {
+            "name": "d3d1c34b",
+            "value": 0.616234628269138,
+            "improves": true,
+            "survival_u": 0.7011938162385719,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3389126098970561
+          },
+          {
+            "name": "move_e090dd11",
+            "value": 0.6160414757147193,
+            "improves": true,
+            "survival_u": 0.7010653139208676,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.33788292403099324
+          },
+          {
+            "name": "_move_left",
+            "value": 0.6157655218990458,
+            "improves": true,
+            "survival_u": 0.700389401283604,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.341311292769404
+          },
+          {
+            "name": "_pivot_raise",
+            "value": 0.6157323079707163,
+            "improves": true,
+            "survival_u": 0.7006288436693372,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3385314668693796
+          },
+          {
+            "name": "_forward_back",
+            "value": 0.6155025059187255,
+            "improves": true,
+            "survival_u": 0.700466749139619,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.33739805677235857
+          },
+          {
+            "name": "move_cc9dcec5",
+            "value": 0.6149513172631678,
+            "improves": true,
+            "survival_u": 0.6995856719655217,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.33957863611607597
+          },
+          {
+            "name": "_forward_combo",
+            "value": 0.6130118210985243,
+            "improves": true,
+            "survival_u": 0.6971964192283572,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3401754932020655
+          },
+          {
+            "name": "_3steps_back_pivot",
+            "value": 0.6128792762114749,
+            "improves": true,
+            "survival_u": 0.7016810554904164,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.33396153061744144
+          },
+          {
+            "name": "_move_25074009",
+            "value": 0.6128693425750047,
+            "improves": true,
+            "survival_u": 0.7016810554904164,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3338428066213243
+          },
+          {
+            "name": "back_pivot_pause",
+            "value": 0.6128675880525376,
+            "improves": true,
+            "survival_u": 0.7016810554904164,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.333821837068111
+          },
+          {
+            "name": "_move_886bc743",
+            "value": 0.6128441984829072,
+            "improves": true,
+            "survival_u": 0.7016810554904164,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.33354229158823345
+          },
+          {
+            "name": "a509faa7_move",
+            "value": 0.6127708670186601,
+            "improves": true,
+            "survival_u": 0.7016810554904164,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3326658547966653
           },
           {
             "name": "stop",
-            "value": 0.3053372654041091,
+            "value": 0.6127604979138415,
+            "improves": true,
+            "survival_u": 0.7016810554904164,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3325419262067756
+          },
+          {
+            "name": "move_forward_turn_right",
+            "value": 0.6126529281159929,
+            "improves": true,
+            "survival_u": 0.7015485202730866,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3325752353609461
+          },
+          {
+            "name": "pause_extend_crouch",
+            "value": 0.6126518840456061,
+            "improves": true,
+            "survival_u": 0.7015560974381165,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3324873511387878
+          },
+          {
+            "name": "move_c51366e2",
+            "value": 0.612634754303522,
+            "improves": true,
+            "survival_u": 0.7015312371463748,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.33253002388480596
+          },
+          {
+            "name": "move_right",
+            "value": 0.6125322794512684,
+            "improves": true,
+            "survival_u": 0.7014182445318671,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3324297439570436
+          },
+          {
+            "name": "c6ddcfa9_move",
+            "value": 0.6124358505211277,
+            "improves": true,
+            "survival_u": 0.701185002751206,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.33359840865010937
+          },
+          {
+            "name": "_forward_turn_raise",
+            "value": 0.6122542286883036,
+            "improves": true,
+            "survival_u": 0.7010665976037503,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3326060505222619
+          },
+          {
+            "name": "pivot_move_1a2d3b4c",
+            "value": 0.6121441715909061,
+            "improves": true,
+            "survival_u": 0.7009072464821161,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3328764964282786
+          },
+          {
+            "name": "move_6c8c318a",
+            "value": 0.6120240325306959,
+            "improves": true,
+            "survival_u": 0.700818389982474,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3323249031676659
+          },
+          {
+            "name": "_flick_left",
+            "value": 0.611769229342256,
+            "improves": true,
+            "survival_u": 0.7004714626972796,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.3327320895844526
+          },
+          {
+            "name": "de53c624",
+            "value": 0.611769206765529,
+            "improves": true,
+            "survival_u": 0.7005025485498132,
+            "altruism_u": 0.008066986170224819,
+            "spiritual_u": 0.33242246219602406
+          },
+          {
+            "name": "dc0a9042_move",
+            "value": 0.6111360842499423,
+            "improves": true,
+            "survival_u": 0.694881362427515,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3407960066454582
+          },
+          {
+            "name": "move_forward_reach",
+            "value": 0.6110679582126007,
+            "improves": true,
+            "survival_u": 0.6947400958431186,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.341387628480285
+          },
+          {
+            "name": "explore",
+            "value": 0.5058018667518406,
             "improves": false,
-            "survival_u": 0.7617873627200723,
-            "altruism_u": 0.33939468659162525,
-            "spiritual_u": 0.3212361465746222
+            "survival_u": 0.6954935554904165,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.34056741244931826
+          },
+          {
+            "name": "court",
+            "value": 0.47708948148340957,
+            "improves": false,
+            "survival_u": 0.6971435553920687,
+            "altruism_u": 0.04806698617022482,
+            "spiritual_u": 0.3395823853181459
           }
         ],
-        "maturity": 1.0,
+        "maturity": 0.239057136,
         "tendency": {
-          "curiosity": 0.40925131095614076,
-          "sex": 0.2562917879279658,
-          "forage": 0.3344569011158934,
+          "curiosity": 0.6154017111693962,
+          "sex": 0.08233796091243387,
+          "forage": 0.30226032791816987,
           "dominant": "curiosity",
-          "maturity": 1.0,
+          "maturity": 0.239057136,
           "safe_mode": false
         },
         "devil_proposal": {
@@ -109,7 +349,7 @@
           "forward_scale": 0.7,
           "turn_delta": 0.1,
           "confidence": 0.9,
-          "reason": "strong new odor plume, sample it",
+          "reason": "strong new odor plume, prioritize exploration",
           "ran": true,
           "source": "llm",
           "signature": [
@@ -121,37 +361,435 @@
       }
     },
     "affect": {
-      "surprise": 0.024799473881721504,
-      "joy": 1.0,
-      "sad": 0.30474788844585415,
+      "surprise": 0.00031892255879938607,
+      "joy": 0.0013274129363708197,
+      "sad": 0.39080561399459834,
       "anger": 0.0,
-      "fear": 0.03409927658736707,
+      "fear": 0.00043851851834915585,
       "disgust": 0.0,
-      "trust": 0.7,
-      "anticipation": 0.49932576729655265,
-      "altruism": 0.33939468659162525,
-      "survival_risk": 0.17651328352093698,
-      "energy_threat": 0.320787250995636,
-      "social_drive": 0.23986515345931053,
-      "exploration": 0.3529269474506882,
-      "comfort": 0.954967406541109,
+      "trust": 0.3005309651745483,
+      "anticipation": 0.22802634007344022,
+      "altruism": 0.008066986170224819,
+      "survival_risk": 0.20589446492353455,
+      "energy_threat": 0.4113743305206299,
+      "social_drive": 0.10571146104959771,
+      "exploration": 0.30566342889309434,
+      "comfort": 0.4241686327627395,
       "pain": 0.0,
-      "novelty": 0.11826903627703651
+      "novelty": 0.23505201685785138
+    },
+    "signals": {
+      "summary": {
+        "sugar": 0.0,
+        "bitter": 0.0,
+        "odor": 0.03481642082333565,
+        "odor_left": 0.032660508155822755,
+        "odor_right": 0.03481642082333565,
+        "sugar_smell": 0.23210947215557098,
+        "sugar_smell_left": 0.21773672103881836,
+        "sugar_smell_right": 0.23210947215557098,
+        "bitter_smell": 0.0,
+        "sugar_bearing": 0.639007346697355,
+        "bitter_bearing": 0.0,
+        "mean_contact": 1.0,
+        "energy": 0.5886256694793701,
+        "hunger": 0.4113743305206299,
+        "damage": 0.0,
+        "instability": 0.0,
+        "proboscis_contact": 0.0,
+        "proboscis_extension": 0.8999999761581421,
+        "target_bearing": -0.005214033182710409,
+        "target_confidence": 0.0037926083896309137,
+        "wall_hazard": 0.0007973063969984651,
+        "forward_bias": 0.9960560202598572,
+        "turn_bias": -0.05925603210926056,
+        "opening_bearing": 0.06852299720048904,
+        "opening_strength": 0.47150829434394836,
+        "visual_novelty": 0.0030182786130823393,
+        "novelty_bearing": -1.0,
+        "novelty_confidence": 0.005487779296513344,
+        "new_stimulus": false,
+        "unique_visual_patches": 12,
+        "peak_eye": "left",
+        "peak_row": 0,
+        "peak_col": 4,
+        "peak_facet": 4,
+        "patch_novelties": [
+          {
+            "eye": "left",
+            "row": 0,
+            "col": 0,
+            "facet": 0,
+            "visual_novelty": 4.031298337021958e-293,
+            "novelty_bearing": 0.2999999999999999,
+            "novelty_confidence": 3.398029249597053e-293,
+            "new_stimulus": false,
+            "change": 0.0
+          },
+          {
+            "eye": "left",
+            "row": 0,
+            "col": 1,
+            "facet": 1,
+            "visual_novelty": 2.4023906495285645e-44,
+            "novelty_bearing": 0.8,
+            "novelty_confidence": 2.0250036126294416e-44,
+            "new_stimulus": false,
+            "change": 0.0
+          },
+          {
+            "eye": "left",
+            "row": 0,
+            "col": 2,
+            "facet": 2,
+            "visual_novelty": 0.00022653888473740357,
+            "novelty_bearing": 0.3000000000000003,
+            "novelty_confidence": 0.00041188888134073375,
+            "new_stimulus": false,
+            "change": 0.004367905591304104
+          },
+          {
+            "eye": "left",
+            "row": 0,
+            "col": 3,
+            "facet": 3,
+            "visual_novelty": 0.00012752897204539227,
+            "novelty_bearing": -0.6999999999999998,
+            "novelty_confidence": 0.00023187085826434958,
+            "new_stimulus": false,
+            "change": 0.0017303247780849538
+          },
+          {
+            "eye": "left",
+            "row": 0,
+            "col": 4,
+            "facet": 4,
+            "visual_novelty": 0.0030182786130823393,
+            "novelty_bearing": -1.0,
+            "novelty_confidence": 0.005487779296513344,
+            "new_stimulus": false,
+            "change": 0.040952280784646675
+          },
+          {
+            "eye": "left",
+            "row": 0,
+            "col": 5,
+            "facet": 5,
+            "visual_novelty": 4.679348174487995e-285,
+            "novelty_bearing": -0.7000000000000004,
+            "novelty_confidence": 3.944278154740839e-285,
+            "new_stimulus": false,
+            "change": 0.0
+          },
+          {
+            "eye": "right",
+            "row": 0,
+            "col": 0,
+            "facet": 0,
+            "visual_novelty": 3.649031716974625e-288,
+            "novelty_bearing": 0.7,
+            "novelty_confidence": 3.0758121752276527e-288,
+            "new_stimulus": false,
+            "change": 0.0
+          },
+          {
+            "eye": "right",
+            "row": 0,
+            "col": 1,
+            "facet": 1,
+            "visual_novelty": 0.0003165528128528626,
+            "novelty_bearing": 1.0,
+            "novelty_confidence": 0.0005755505688233865,
+            "new_stimulus": false,
+            "change": 0.004295017570257187
+          },
+          {
+            "eye": "right",
+            "row": 0,
+            "col": 2,
+            "facet": 2,
+            "visual_novelty": 0.0005420275694020634,
+            "novelty_bearing": 0.7000000000000004,
+            "novelty_confidence": 0.0009855046716401152,
+            "new_stimulus": false,
+            "change": 0.00873561017215252
+          },
+          {
+            "eye": "right",
+            "row": 0,
+            "col": 3,
+            "facet": 3,
+            "visual_novelty": 1.592992067105107e-307,
+            "novelty_bearing": -0.2999999999999998,
+            "novelty_confidence": 1.342751933958328e-307,
+            "new_stimulus": false,
+            "change": 0.0
+          },
+          {
+            "eye": "right",
+            "row": 0,
+            "col": 4,
+            "facet": 4,
+            "visual_novelty": 2.4461743061912316e-167,
+            "novelty_bearing": -0.8,
+            "novelty_confidence": 2.0619093768661724e-167,
+            "new_stimulus": false,
+            "change": 0.0
+          },
+          {
+            "eye": "right",
+            "row": 0,
+            "col": 5,
+            "facet": 5,
+            "visual_novelty": 9.919225124064821e-270,
+            "novelty_bearing": -0.30000000000000043,
+            "novelty_confidence": 8.36103267162552e-270,
+            "new_stimulus": false,
+            "change": 0.0
+          }
+        ],
+        "wall_hazard_raw": 0.005315375979989767,
+        "odor_raw": 0.23210947215557098,
+        "odor_left_raw": 0.21773672103881836,
+        "odor_right_raw": 0.23210947215557098,
+        "bitter_raw": 0.0,
+        "sugar_raw": 0.0
+      },
+      "body_norm": 4.288512706756592,
+      "chemical_norm": 0.45007574558258057,
+      "internal_norm": 1.6702734231948853,
+      "mean_contact": 1.0,
+      "sugar": 0.0,
+      "bitter": 0.0,
+      "odor": 0.03481642082333565,
+      "odor_left": 0.032660508155822755,
+      "odor_right": 0.03481642082333565,
+      "sugar_smell": 0.23210947215557098,
+      "sugar_bearing": 0.639007346697355,
+      "bitter_smell": 0.0,
+      "bitter_bearing": 0.0,
+      "energy": 0.5886256694793701,
+      "instability": 0.0,
+      "target_bearing": -0.005214033182710409,
+      "target_confidence": 0.0037926083896309137,
+      "wall_hazard": 0.0007973063969984651,
+      "forward_bias": 0.9960560202598572,
+      "turn_bias": -0.05925603210926056,
+      "opening_bearing": 0.06852299720048904,
+      "opening_strength": 0.47150829434394836,
+      "wall_hazard_raw": 0.005315375979989767,
+      "visual_novelty": 0.0030182786130823393,
+      "novelty_bearing": -1.0,
+      "novelty_confidence": 0.005487779296513344,
+      "new_stimulus": false,
+      "unique_visual_patches": 12,
+      "peak_eye": "left",
+      "peak_row": 0,
+      "peak_col": 4,
+      "peak_facet": 4,
+      "patch_novelties": [
+        {
+          "eye": "left",
+          "row": 0,
+          "col": 0,
+          "facet": 0,
+          "visual_novelty": 4.031298337021958e-293,
+          "novelty_bearing": 0.2999999999999999,
+          "novelty_confidence": 3.398029249597053e-293,
+          "new_stimulus": false,
+          "change": 0.0
+        },
+        {
+          "eye": "left",
+          "row": 0,
+          "col": 1,
+          "facet": 1,
+          "visual_novelty": 2.4023906495285645e-44,
+          "novelty_bearing": 0.8,
+          "novelty_confidence": 2.0250036126294416e-44,
+          "new_stimulus": false,
+          "change": 0.0
+        },
+        {
+          "eye": "left",
+          "row": 0,
+          "col": 2,
+          "facet": 2,
+          "visual_novelty": 0.00022653888473740357,
+          "novelty_bearing": 0.3000000000000003,
+          "novelty_confidence": 0.00041188888134073375,
+          "new_stimulus": false,
+          "change": 0.004367905591304104
+        },
+        {
+          "eye": "left",
+          "row": 0,
+          "col": 3,
+          "facet": 3,
+          "visual_novelty": 0.00012752897204539227,
+          "novelty_bearing": -0.6999999999999998,
+          "novelty_confidence": 0.00023187085826434958,
+          "new_stimulus": false,
+          "change": 0.0017303247780849538
+        },
+        {
+          "eye": "left",
+          "row": 0,
+          "col": 4,
+          "facet": 4,
+          "visual_novelty": 0.0030182786130823393,
+          "novelty_bearing": -1.0,
+          "novelty_confidence": 0.005487779296513344,
+          "new_stimulus": false,
+          "change": 0.040952280784646675
+        },
+        {
+          "eye": "left",
+          "row": 0,
+          "col": 5,
+          "facet": 5,
+          "visual_novelty": 4.679348174487995e-285,
+          "novelty_bearing": -0.7000000000000004,
+          "novelty_confidence": 3.944278154740839e-285,
+          "new_stimulus": false,
+          "change": 0.0
+        },
+        {
+          "eye": "right",
+          "row": 0,
+          "col": 0,
+          "facet": 0,
+          "visual_novelty": 3.649031716974625e-288,
+          "novelty_bearing": 0.7,
+          "novelty_confidence": 3.0758121752276527e-288,
+          "new_stimulus": false,
+          "change": 0.0
+        },
+        {
+          "eye": "right",
+          "row": 0,
+          "col": 1,
+          "facet": 1,
+          "visual_novelty": 0.0003165528128528626,
+          "novelty_bearing": 1.0,
+          "novelty_confidence": 0.0005755505688233865,
+          "new_stimulus": false,
+          "change": 0.004295017570257187
+        },
+        {
+          "eye": "right",
+          "row": 0,
+          "col": 2,
+          "facet": 2,
+          "visual_novelty": 0.0005420275694020634,
+          "novelty_bearing": 0.7000000000000004,
+          "novelty_confidence": 0.0009855046716401152,
+          "new_stimulus": false,
+          "change": 0.00873561017215252
+        },
+        {
+          "eye": "right",
+          "row": 0,
+          "col": 3,
+          "facet": 3,
+          "visual_novelty": 1.592992067105107e-307,
+          "novelty_bearing": -0.2999999999999998,
+          "novelty_confidence": 1.342751933958328e-307,
+          "new_stimulus": false,
+          "change": 0.0
+        },
+        {
+          "eye": "right",
+          "row": 0,
+          "col": 4,
+          "facet": 4,
+          "visual_novelty": 2.4461743061912316e-167,
+          "novelty_bearing": -0.8,
+          "novelty_confidence": 2.0619093768661724e-167,
+          "new_stimulus": false,
+          "change": 0.0
+        },
+        {
+          "eye": "right",
+          "row": 0,
+          "col": 5,
+          "facet": 5,
+          "visual_novelty": 9.919225124064821e-270,
+          "novelty_bearing": -0.30000000000000043,
+          "novelty_confidence": 8.36103267162552e-270,
+          "new_stimulus": false,
+          "change": 0.0
+        }
+      ],
+      "hunger": 0.4113743305206299,
+      "proboscis_contact": 0.0,
+      "place_id": "c5a5427d-1582-4628-aa6c-9a4f2a196ec1",
+      "place_mapped": true,
+      "place_familiarity": 1.0,
+      "odor_raw": 0.23210947215557098,
+      "odor_left_raw": 0.21773672103881836,
+      "odor_right_raw": 0.23210947215557098,
+      "bitter_raw": 0.0,
+      "sugar_raw": 0.0,
+      "fly_xyz": [
+        -0.13598895072937012,
+        0.03799182176589966,
+        0.08101553469896317
+      ],
+      "fly_yaw_deg": 280.1670227050781,
+      "curiosity": 0.21095102088782008,
+      "curiosity_drive": 0.10288100030279834,
+      "explore_bias": 0.10288100030279834,
+      "novelty": 0.3825,
+      "exploration_xp": 16.182289734950757,
+      "boredom": 0.0,
+      "force_locomotion": false,
+      "conditioning_summary": "CONDITIONING: odor\u00d72984 strength=0.99 (conditioned) \"strong new odor plume, prioritize exploration\"; wall\u00d71 strength=0.80 (emerging) \"wall close ahead\"",
+      "conditioning_odor": 0.99,
+      "conditioning_odor_hits": 2984,
+      "conditioning_wall": 0.8,
+      "conditioning_wall_hits": 1,
+      "conditioning_top_risk": "odor",
+      "conditioning_top_strength": 0.99,
+      "conditioning": {
+        "entries": {
+          "odor": {
+            "risk": "odor",
+            "hits": 2984,
+            "strength": 0.99,
+            "last_reason": "strong new odor plume, prioritize exploration",
+            "acknowledged": false,
+            "conditioned": true
+          },
+          "wall": {
+            "risk": "wall",
+            "hits": 1,
+            "strength": 0.8,
+            "last_reason": "wall close ahead",
+            "acknowledged": false,
+            "conditioned": true
+          }
+        },
+        "confirm_key": null,
+        "confirm_count": 0,
+        "freeze_acknowledged": [],
+        "memory_block": "CONDITIONING: odor\u00d72984 strength=0.99 (conditioned) \"strong new odor plume, prioritize exploration\"; wall\u00d71 strength=0.80 (emerging) \"wall close ahead\""
+      }
     },
     "vision_cues": {
-      "target_bearing": 0.05284127593040466,
-      "target_confidence": 0.008073076605796814,
-      "wall_hazard": 0.06199868470430375,
-      "forward_bias": 0.14580538868904114,
-      "turn_bias": 0.49281641840934753,
-      "opening_bearing": 0.40747249126434326,
-      "opening_strength": 0.23614363372325897,
-      "wall_hazard_raw": 0.4133245646953583
+      "target_bearing": -0.005214033182710409,
+      "target_confidence": 0.0037926083896309137,
+      "wall_hazard": 0.0007973063969984651,
+      "forward_bias": 0.9960560202598572,
+      "turn_bias": -0.05925603210926056,
+      "opening_bearing": 0.06852299720048904,
+      "opening_strength": 0.47150829434394836,
+      "wall_hazard_raw": 0.005315375979989767
     },
     "place": {
-      "place_id": "65e19ce1-7e1a-4a52-b931-365f3b037fed",
-      "label": "puddle",
-      "similarity": 0.977033911766643,
+      "place_id": "c5a5427d-1582-4628-aa6c-9a4f2a196ec1",
+      "label": "outside",
+      "similarity": 0.9929068088531494,
       "is_new": false,
       "mapped": true,
       "mean_familiarity": 1.0,
@@ -164,77 +802,65 @@
           "present": true,
           "label": "north",
           "familiarity": 1.0,
-          "last_seen_step": 24000,
+          "last_seen_step": 2400,
           "notes": ""
         },
         "east": {
           "present": true,
           "label": "east",
           "familiarity": 1.0,
-          "last_seen_step": 24000,
+          "last_seen_step": 2400,
           "notes": ""
         },
         "south": {
           "present": true,
           "label": "south",
           "familiarity": 1.0,
-          "last_seen_step": 24000,
+          "last_seen_step": 2400,
           "notes": ""
         },
         "west": {
           "present": true,
           "label": "west",
           "familiarity": 1.0,
-          "last_seen_step": 24000,
+          "last_seen_step": 2400,
           "notes": ""
         }
       },
       "items": {
         "odor": {
           "familiarity": 1.0,
-          "last_seen_step": 22440
-        },
-        "sugar": {
-          "familiarity": 0.12,
-          "last_seen_step": 22440
+          "last_seen_step": 2380
         }
       },
       "senses": {
         "odor": {
-          "value": 0.853435754776001,
-          "last_seen_step": 22440
+          "value": 0.2818000018596649,
+          "last_seen_step": 2380
         },
         "odor_left": {
-          "value": 0.8488990664482117,
-          "last_seen_step": 22440
+          "value": 0.26193487644195557,
+          "last_seen_step": 2380
         },
         "odor_right": {
-          "value": 0.853435754776001,
-          "last_seen_step": 22440
+          "value": 0.2818000018596649,
+          "last_seen_step": 2380
         },
         "sugar_smell": {
-          "value": 0.853435754776001,
-          "last_seen_step": 22440
+          "value": 0.2818000018596649,
+          "last_seen_step": 2380
         },
         "opening_strength": {
-          "value": 0.23603956401348114,
-          "last_seen_step": 22440
-        },
-        "wall_hazard": {
-          "value": 0.41376203298568726,
-          "last_seen_step": 22440
-        },
-        "sugar": {
-          "value": 1.0,
-          "last_seen_step": 22440
+          "value": 0.504767119884491,
+          "last_seen_step": 2380
         }
       },
       "sensors": {
         "wall_hazard": {
           "channel": "wall_hazard",
           "item": "wall",
-          "raw": 0.4133245646953583,
-          "reported": 0.06199868470430375,
+          "raw": 0.005315375979989767,
+          "reported": 0.0007973063969984651,
           "mapped": true,
           "familiarity": 1.0,
           "scale": 0.15000000000000002
@@ -242,8 +868,8 @@
         "odor": {
           "channel": "odor",
           "item": "odor",
-          "raw": 0.85335773229599,
-          "reported": 0.12800365984439852,
+          "raw": 0.23210947215557098,
+          "reported": 0.03481642082333565,
           "mapped": true,
           "familiarity": 1.0,
           "scale": 0.15000000000000002
@@ -251,8 +877,8 @@
         "odor_left": {
           "channel": "odor_left",
           "item": "odor",
-          "raw": 0.8488410115242004,
-          "reported": 0.12732615172863007,
+          "raw": 0.21773672103881836,
+          "reported": 0.032660508155822755,
           "mapped": true,
           "familiarity": 1.0,
           "scale": 0.15000000000000002
@@ -260,8 +886,8 @@
         "odor_right": {
           "channel": "odor_right",
           "item": "odor",
-          "raw": 0.85335773229599,
-          "reported": 0.12800365984439852,
+          "raw": 0.23210947215557098,
+          "reported": 0.03481642082333565,
           "mapped": true,
           "familiarity": 1.0,
           "scale": 0.15000000000000002
@@ -278,22 +904,22 @@
         "sugar": {
           "channel": "sugar",
           "item": "sugar",
-          "raw": 1.0,
-          "reported": 0.898,
-          "mapped": true,
-          "familiarity": 0.12,
-          "scale": 0.898
+          "raw": 0.0,
+          "reported": 0.0,
+          "mapped": false,
+          "familiarity": 0.0,
+          "scale": 1.0
         }
       },
-      "wall_hazard_raw": 0.4133245646953583,
-      "wall_hazard": 0.06199868470430375
+      "wall_hazard_raw": 0.005315375979989767,
+      "wall_hazard": 0.0007973063969984651
     },
     "mapped_sensors": {
       "wall_hazard": {
         "channel": "wall_hazard",
         "item": "wall",
-        "raw": 0.4133245646953583,
-        "reported": 0.06199868470430375,
+        "raw": 0.005315375979989767,
+        "reported": 0.0007973063969984651,
         "mapped": true,
         "familiarity": 1.0,
         "scale": 0.15000000000000002
@@ -301,8 +927,8 @@
       "odor": {
         "channel": "odor",
         "item": "odor",
-        "raw": 0.85335773229599,
-        "reported": 0.12800365984439852,
+        "raw": 0.23210947215557098,
+        "reported": 0.03481642082333565,
         "mapped": true,
         "familiarity": 1.0,
         "scale": 0.15000000000000002
@@ -310,8 +936,8 @@
       "odor_left": {
         "channel": "odor_left",
         "item": "odor",
-        "raw": 0.8488410115242004,
-        "reported": 0.12732615172863007,
+        "raw": 0.21773672103881836,
+        "reported": 0.032660508155822755,
         "mapped": true,
         "familiarity": 1.0,
         "scale": 0.15000000000000002
@@ -319,8 +945,8 @@
       "odor_right": {
         "channel": "odor_right",
         "item": "odor",
-        "raw": 0.85335773229599,
-        "reported": 0.12800365984439852,
+        "raw": 0.23210947215557098,
+        "reported": 0.03481642082333565,
         "mapped": true,
         "familiarity": 1.0,
         "scale": 0.15000000000000002
@@ -337,86 +963,84 @@
       "sugar": {
         "channel": "sugar",
         "item": "sugar",
-        "raw": 1.0,
-        "reported": 0.898,
-        "mapped": true,
-        "familiarity": 0.12,
-        "scale": 0.898
+        "raw": 0.0,
+        "reported": 0.0,
+        "mapped": false,
+        "familiarity": 0.0,
+        "scale": 1.0
       }
     },
-    "maturity": 1.0,
+    "maturity": 0.241664,
     "priority_weights": {
-      "survival": 0.3882566417604685,
-      "altruism": 0.30587167911976576,
-      "spiritual": 0.30587167911976576
+      "survival": 0.8326600048000001,
+      "altruism": 0.08366999759999993,
+      "spiritual": 0.08366999759999993
     },
     "retrospective_ran": true,
-    "labeled_outcomes": 2354,
-    "curiosity": 0.0006335276709139261,
-    "curiosity_gated": 0.00034320252808228854,
-    "curiosity_gate": 0.5417324985776628,
-    "explore_bias": 8.366579002071734e-05,
-    "coverage": 0.52,
-    "unique_cells": 13,
-    "exploration_xp": 120.3990797530836,
+    "labeled_outcomes": 317,
+    "curiosity": 0.21095102088782008,
+    "curiosity_gated": 0.0869798280444338,
+    "curiosity_gate": 0.41232238497052875,
+    "explore_bias": 0.10288100030279834,
+    "coverage": 0.2,
+    "unique_cells": 5,
+    "exploration_xp": 16.182289734950757,
     "experience_novelty": 0.0,
     "novelty_first_visit": false,
-    "visual_novelty": 1.2111814712926068e-244,
-    "novelty_bearing": 0.2999999999999999,
+    "visual_novelty": 0.0030182786130823393,
+    "novelty_bearing": -1.0,
     "new_stimulus": false,
-    "boredom": 0.55,
+    "boredom": 0.0,
     "thought_stuck": 0.0,
-    "physical_stuck": 1.0,
-    "force_locomotion": true,
+    "physical_stuck": 0.0,
+    "force_locomotion": false,
     "tendency": {
-      "curiosity": 0.40925131095614076,
-      "sex": 0.2562917879279658,
-      "forage": 0.3344569011158934,
+      "curiosity": 0.6154017111693962,
+      "sex": 0.08233796091243387,
+      "forage": 0.30226032791816987,
       "dominant": "curiosity",
-      "maturity": 1.0,
+      "maturity": 0.239057136,
       "safe_mode": false
     },
-    "mind_tick": false,
-    "energy": 0.680752694606781,
-    "hunger": 0.319247305393219,
-    "sugar_smell": 0.85335773229599,
-    "sugar_bearing": 0.053069252790691385,
+    "mind_tick": true,
+    "energy": 0.5886256694793701,
+    "hunger": 0.4113743305206299,
+    "sugar_smell": 0.23210947215557098,
+    "sugar_bearing": 0.639007346697355,
     "sugar_search": {
-      "mode": "search",
-      "turn": 0.75,
+      "mode": "off",
+      "turn": null,
       "change": 0.0,
-      "streak": 80
+      "streak": 0
     },
     "route_home": {
-      "mode": "handoff",
+      "mode": "off",
       "turn": null,
       "forward": 0.55,
-      "home_id": "65e19ce1-7e1a-4a52-b931-365f3b037fed",
+      "home_id": null,
       "next_id": null,
       "hops_left": 0,
-      "path": [
-        "65e19ce1-7e1a-4a52-b931-365f3b037fed"
-      ],
+      "path": [],
       "path_edges": [],
-      "reason": "on_sugar",
+      "reason": "not_hungry",
       "smell_delta": 0.0,
-      "food_kind": "sugar",
-      "food_value": 0.898,
+      "food_kind": "",
+      "food_value": 0.0,
       "scan_yaw_degrees": 0.0,
       "commit_degrees_left": 0.0
     },
-    "proboscis_extension": 1.0,
-    "proboscis_contact": 1.0,
-    "taste_sugar": 1.0,
+    "proboscis_extension": 0.8999999761581421,
+    "proboscis_contact": 0.0,
+    "taste_sugar": 0.0,
     "antenna_debug": {
-      "left_sugar": 0.8488410115242004,
+      "left_sugar": 0.21773672103881836,
       "left_bitter": 0.0,
-      "left_odor": 0.8488410115242004,
-      "right_sugar": 0.85335773229599,
+      "left_odor": 0.21773672103881836,
+      "right_sugar": 0.23210947215557098,
       "right_bitter": 0.0,
-      "right_odor": 0.85335773229599
+      "right_odor": 0.23210947215557098
     },
-    "eye_match": 0.8224373236298561,
+    "eye_match": 0.8445925265550613,
     "eye_match_interest_id": 1,
     "judgement": {
       "decision": "reject",
@@ -427,7 +1051,7 @@
         "forward_scale": 0.7,
         "turn_delta": 0.1,
         "confidence": 0.9,
-        "reason": "strong new odor plume, sample it",
+        "reason": "strong new odor plume, prioritize exploration",
         "ran": true,
         "source": "llm",
         "signature": [
@@ -452,8 +1076,8 @@
         "severity": 0.55,
         "inconsistent": 0.0,
         "novelty": 0.3925,
-        "load": 0.17651328352093698,
-        "eye_match": 0.8224373236298561,
+        "load": 0.20589446492353455,
+        "eye_match": 0.8445925265550613,
         "acknowledge_blocked": 1.0
       }
     },
@@ -472,7 +1096,7 @@
       "forward_scale": 0.7,
       "turn_delta": 0.1,
       "confidence": 0.9,
-      "reason": "strong new odor plume, sample it",
+      "reason": "strong new odor plume, prioritize exploration",
       "ran": true,
       "source": "llm",
       "signature": [
@@ -486,25 +1110,17 @@
       "entries": {
         "odor": {
           "risk": "odor",
-          "hits": 37952,
-          "strength": 0.95,
-          "last_reason": "strong new odor plume, sample it",
+          "hits": 2985,
+          "strength": 0.99,
+          "last_reason": "strong new odor plume, prioritize exploration",
           "acknowledged": false,
           "conditioned": true
         },
         "wall": {
           "risk": "wall",
-          "hits": 10021,
-          "strength": 6.653378701210022,
-          "last_reason": "weak wall hazard, prioritize sugar search",
-          "acknowledged": false,
-          "conditioned": true
-        },
-        "energy": {
-          "risk": "energy",
-          "hits": 317,
-          "strength": 0.9900000002235174,
-          "last_reason": "low energy, conserve",
+          "hits": 1,
+          "strength": 0.8,
+          "last_reason": "wall close ahead",
           "acknowledged": false,
           "conditioned": true
         }
@@ -512,51 +1128,66 @@
       "confirm_key": null,
       "confirm_count": 0,
       "freeze_acknowledged": [],
-      "memory_block": "CONDITIONING: wall\u00d710021 strength=6.65 (conditioned) \"weak wall hazard, prioritize sugar search\"; energy\u00d7317 strength=0.99 (conditioned) \"low energy, conserve\"; odor\u00d737952 strength=0.95 (conditioned) \"strong new odor plume, sample it\""
+      "memory_block": "CONDITIONING: odor\u00d72985 strength=0.99 (conditioned) \"strong new odor plume, prioritize exploration\"; wall\u00d71 strength=0.80 (emerging) \"wall close ahead\""
     },
-    "conditioning_stm_id": 98090,
+    "conditioning_stm_id": 108819,
     "visual_think_gate": "low_novelty",
     "visual_thinking": false,
     "visual_insight": {
       "ran": true,
       "reason": "llm",
-      "description": "Pink dots on a tree branch.",
+      "description": "Fuzzy white object near tree.",
       "salience": 0.6,
       "decision": "inspect",
-      "bearing": 0.8,
-      "tick": 21600
+      "bearing": -0.3,
+      "tick": 1580
     },
     "blocked_escape_goal": false,
     "architecture": "B",
     "motor_goal": [
-      0.0,
-      0.0,
+      0.2754630446434021,
+      0.016203757375478745,
       0.5,
-      0.45000940561294556,
-      1.0
+      0.46157410740852356,
+      0.8999999761581421
     ],
     "motor_action": [
-      0.0,
-      0.0,
+      0.26413336396217346,
+      0.008993949741125107,
       0.5,
-      0.45000940561294556,
-      1.0
+      0.4564242660999298,
+      0.8999999761581421
     ],
-    "motor_tracking_error": 0.0,
+    "motor_tracking_error": 0.00473786611109972,
     "act_mode": "act_anything",
     "act_plan": "feed",
     "act_reason": "mind_think",
     "blocked_streak": 0,
     "blocked_escape": false,
-    "blocked_wall": 0.4133245646953583,
-    "sugar_orient": [
-      0.0,
-      0.0,
-      1.0
+    "blocked_wall": 0.005315375979989767,
+    "steps": 2401,
+    "has_eyes": true,
+    "audio_bands": [
+      0.39134541153907776,
+      0.44864019751548767,
+      0.8572104573249817,
+      0.3662438690662384,
+      0.7124953269958496,
+      1.0,
+      0.6008501052856445,
+      0.3616774082183838,
+      0.1888086050748825,
+      0.7738438844680786,
+      0.5707676410675049,
+      0.4419350028038025,
+      0.9883725047111511,
+      0.4959382116794586,
+      0.46419376134872437,
+      0.5608510971069336
     ],
-    "sugar_orient_mode": "feed(32)",
-    "steps": 24005,
-    "has_eyes": true
+    "audio_rms": 0.348240464925766,
+    "audio_voiced": 1.0,
+    "speech_tick": true
   },
   "start_distance": 0.0,
   "end_distance": 0.0,
@@ -564,29 +1195,29 @@
   "success": false,
   "sugar_consumed": 0.0,
   "bitter_contacts": 0,
-  "maturity": 1.0,
-  "labeled_outcomes": 2354,
+  "maturity": 0.241664,
+  "labeled_outcomes": 317,
   "episodes": 1,
-  "coverage": 0.52,
-  "unique_cells": 13,
-  "exploration_xp": 120.3990797530836,
-  "curiosity_reward_mean": 0.020448706490930474,
+  "coverage": 0.2,
+  "unique_cells": 5,
+  "exploration_xp": 16.182289734950757,
+  "curiosity_reward_mean": 0.06370413992471433,
   "curiosity": {
-    "coverage": 0.52,
-    "unique_cells": 13,
-    "experience_memory": 1000,
+    "coverage": 0.2,
+    "unique_cells": 5,
+    "experience_memory": 160,
     "unique_chem": 0,
     "unique_events": 0,
-    "exploration_xp": 120.3990797530836,
+    "exploration_xp": 16.182289734950757,
     "streak": 0,
-    "steps": 1209,
-    "curiosity_reward_mean": 0.020448706490930474,
-    "curiosity_reward_sum": 24.722486147534944,
-    "curiosity_steps": 1209,
+    "steps": 160,
+    "curiosity_reward_mean": 0.06370413992471433,
+    "curiosity_reward_sum": 10.192662387954291,
+    "curiosity_steps": 160,
     "enabled": true
   },
-  "mind_ticks": 1209,
-  "motor_ticks": 24005,
+  "mind_ticks": 160,
+  "motor_ticks": 2401,
   "mind_interval": 20,
   "async_mind": null,
   "architecture": "B"

@@ -3,7 +3,8 @@ using UnityEngine;
 namespace FlySimulation.Environment
 {
     /// <summary>
-    /// Procedural ambient layers for the sim (no imported clips): wind, bees, chamber song.
+    /// Procedural ambient layers (no imported clips). Not spawned in live scenes
+    /// currently; kinds remain for tests and legacy Configure callers.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class EnvAmbientSynth : MonoBehaviour
@@ -15,7 +16,12 @@ namespace FlySimulation.Environment
             Song = 2,
         }
 
-        [SerializeField] private Kind kind = Kind.Wind;
+        /// <summary>
+        /// Chamber is ~0.5×0.5 m; song must fall to silence before the outside meadow.
+        /// </summary>
+        public const float SongContainMaxDistance = 0.26f;
+
+        [SerializeField] private Kind kind = Kind.Bees;
         [SerializeField] private AudioSource source;
         [SerializeField] private float amplitude = 0.35f;
         [SerializeField] private float spatialBlend = 0.85f;
@@ -57,8 +63,14 @@ namespace FlySimulation.Environment
         };
 
         public Kind SoundKind => kind;
+        public float SpatialBlend => spatialBlend;
+        public float MaxDistance => maxDistance;
 
-        public void Configure(Kind sound, float amp = -1f, float blend = -1f)
+        public void Configure(
+            Kind sound,
+            float amp = -1f,
+            float blend = -1f,
+            float maxDist = -1f)
         {
             kind = sound;
             if (amp >= 0f)
@@ -86,11 +98,22 @@ namespace FlySimulation.Environment
                 {
                     Kind.Wind => 0.55f,
                     Kind.Bees => 0.9f,
-                    Kind.Song => 0.65f,
+                    // Fully 3D so the song does not leak as a 2D layer outside.
+                    Kind.Song => 1f,
                     _ => 0.8f,
                 };
             }
 
+            if (maxDist >= 0f)
+            {
+                maxDistance = maxDist;
+            }
+            else if (sound == Kind.Song)
+            {
+                maxDistance = SongContainMaxDistance;
+            }
+
+            ApplyContainmentDefaults();
             ApplySourceSettings();
         }
 
@@ -101,15 +124,32 @@ namespace FlySimulation.Environment
                 _noiseState = 0xA341316Cu;
             }
 
+            ApplyContainmentDefaults();
             EnsureSource();
         }
 
         private void OnEnable()
         {
+            ApplyContainmentDefaults();
             EnsureSource();
             if (source != null && !source.isPlaying)
             {
                 source.Play();
+            }
+        }
+
+        /// <summary>Song stays inside the chamber box even if an old scene serialized a long falloff.</summary>
+        private void ApplyContainmentDefaults()
+        {
+            if (kind != Kind.Song)
+            {
+                return;
+            }
+
+            spatialBlend = 1f;
+            if (maxDistance > SongContainMaxDistance)
+            {
+                maxDistance = SongContainMaxDistance;
             }
         }
 
@@ -125,6 +165,7 @@ namespace FlySimulation.Environment
             }
 
             _sampleRate = Mathf.Max(8000, AudioSettings.outputSampleRate);
+            ApplyContainmentDefaults();
             ApplySourceSettings();
 
             string clipName = $"Ambient_{kind}";

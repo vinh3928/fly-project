@@ -113,12 +113,46 @@ def test_format_live_step_log_always_shows_mind_state() -> None:
     assert "devil:" in motor_line
 
 
+def test_format_live_step_log_includes_visual_insight_description() -> None:
+    line = format_live_step_log(
+        80,
+        [0.5, 0.1, 0.5, 0.5, 0.0],
+        {
+            "mind_tick": True,
+            "visual_thinking": False,
+            "visual_insight": {
+                "ran": True,
+                "reason": "llm",
+                "description": "Fuzzy white object near tree.",
+                "salience": 0.7,
+                "decision": "inspect",
+                "bearing": -0.3,
+                "tick": 80,
+            },
+        },
+    )
+    assert 'vthink=inspect(sal=0.70) "Fuzzy white object near tree."' in line
+
+    pending = format_live_step_log(
+        1,
+        [0.0, 0.0, 0.5, 0.5, 0.0],
+        {"visual_thinking": True, "visual_insight": {"ran": True, "decision": "inspect"}},
+    )
+    assert "vthink=…" in pending
+
+
 def test_format_live_mind_detail_includes_full_thought() -> None:
     detail = format_live_mind_detail(
         4,
         {
             "refined_thought": "Present: energy=1.00. Future hypothesis: act=stop.",
             "devil_critique": "Counter: freezing wastes time.",
+            "visual_insight": {
+                "ran": True,
+                "description": "Bright patch on wall.",
+                "decision": "inspect",
+                "salience": 0.55,
+            },
             "intent": {
                 "forward": 0.0,
                 "turn": -0.2,
@@ -143,6 +177,7 @@ def test_format_live_mind_detail_includes_full_thought() -> None:
     assert "0.81" in detail
     assert '"antenna_debug"' in detail
     assert '"left_sugar": 0.3' in detail
+    assert "Bright patch on wall." in detail
 
 
 def test_log_live_step_appends_to_file(tmp_path: Path) -> None:

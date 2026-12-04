@@ -37,8 +37,8 @@ namespace FlySimulation.Environment
         private float _awaySeconds;
         private bool _lastViewingReported;
         private bool _hasViewingReport;
-        // Match mind.yaml father_advocate.auto_llm_away_seconds.
-        [SerializeField] private float autoLlmAwaySeconds = 5f;
+        // Match mind.yaml father_advocate.auto_llm_away_seconds (0 = Ask LLM immediately when away).
+        [SerializeField] private float autoLlmAwaySeconds = 0f;
 
 #if UNITY_MLAGENTS
         private FatherDialogDebugChannel _channel;

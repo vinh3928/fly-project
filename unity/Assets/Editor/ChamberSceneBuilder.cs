@@ -96,7 +96,6 @@ namespace FlySimulation.EditorTools
                 ExperimentConfiguration.SugarPlumeRadius,
                 ExperimentConfiguration.SugarPlumeEdgeFraction);
             EnsureSurface(sugar, new ChemicalChannels { Sugar = 1f });
-            sugar.AddComponent<EnvAudioCue>().Configure(523f, 0.55f, 1.8f);
 
             var bitter = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
             bitter.name = "BitterSource";
@@ -114,14 +113,8 @@ namespace FlySimulation.EditorTools
                 1f,
                 ExperimentConfiguration.DefaultChemicalSpread);
             EnsureSurface(bitter, new ChemicalChannels { Bitter = 1f });
-            bitter.AddComponent<EnvAudioCue>().Configure(311f, 0.5f, 2.2f);
 
-            // Soft "song on a radio" inside the chamber (procedural pentatonic loop).
-            var chamberSong = new GameObject("ChamberSong");
-            chamberSong.transform.SetParent(chamberRoot.transform, false);
-            chamberSong.transform.localPosition = new Vector3(0f, 0.04f, 0f);
-            chamberSong.AddComponent<EnvAmbientSynth>().Configure(
-                EnvAmbientSynth.Kind.Song, amp: 0.3f, blend: 0.55f);
+            // Env ambient audio off (no wind / bees / chamber song / pad beeps).
 
             // Phase 5: high-contrast floor patches for visual landmarking (walls stay mesh-hidden).
             for (int i = 0; i < 4; i++)
@@ -617,7 +610,7 @@ namespace FlySimulation.EditorTools
             }
 
             EditorSceneManager.MarkSceneDirty(EditorSceneManager.GetActiveScene());
-            Debug.Log("SpeechStatusLabel bound on Fly (speech_hear / speech_babble overhead).");
+            Debug.Log("SpeechStatusLabel bound on Fly (speech_hear / speech_babble / ground_phrase).");
         }
 
         private static void CullNamedChildren(Transform parent, string name, bool keepOne)
@@ -905,7 +898,8 @@ namespace FlySimulation.EditorTools
                 var decision = fly.GetComponent(decisionType) ?? fly.AddComponent(decisionType);
                 var decisionSo = new SerializedObject((UnityEngine.Object)decision);
                 decisionSo.Update();
-                decisionSo.FindProperty("DecisionPeriod").intValue = 1;
+                // fixedDeltaTime=0.005 (200 Hz) → period 10 ≈ 20 decisions/sec (matches mind decision_hz).
+                decisionSo.FindProperty("DecisionPeriod").intValue = 10;
                 decisionSo.FindProperty("TakeActionsBetweenDecisions").boolValue = true;
                 decisionSo.ApplyModifiedPropertiesWithoutUndo();
                 EditorUtility.SetDirty((UnityEngine.Object)decision);
@@ -914,7 +908,7 @@ namespace FlySimulation.EditorTools
             EditorUtility.SetDirty(fly);
             Debug.Log(
                 $"ML-Agents configured: behavior=FlyAgent obs={SensorManager.ExpectedVectorSize} " +
-                $"actions=5 decisionRequester={(decisionType != null)}");
+                $"actions=5 decisionPeriod=10 decisionRequester={(decisionType != null)}");
         }
 
         private static Type FindType(string fullName, string assemblyName)

@@ -18,8 +18,9 @@ from flybrain.memory.grounded_phrase import (
     match_grounded_sentence,
     match_top_grounded_phrases,
 )
-from flybrain.memory.speech_cortex import SpeechCortexConfig, looks_like_word
+from flybrain.memory.speech_cortex import SpeechCortexConfig, SpeechImage, looks_like_word
 from flybrain.pipeline.live_mind import LiveMindConfig, LiveMindPipeline
+from flybrain.speech.babble import SpeechBabbleConfig
 from flybrain.thinking.phrase_labeler import (
     PhraseGroundingService,
     heuristic_phrase_label,
@@ -358,9 +359,12 @@ def test_live_mind_sentence_compose_on_phrase_matches() -> None:
         )
         info: dict = {"hunger": 0.75, "visual_novelty": 0.2}
         # Seed eye embedding so match uses similar patch.
-        pipeline._speech_eye_image = lambda: type(  # type: ignore[method-assign]
-            "Eye", (), {"patch_vec": patch, "image_path": None}
-        )()
+        pipeline._speech_eye_image = lambda: SpeechImage(  # type: ignore[method-assign]
+            image_id="eye_sent",
+            path_or_b64_thumb="",
+            patch_vec=patch,
+            step=5,
+        )
         pipeline._cache_env_audio(
             {
                 "audio_bands": list(audio[0]),
@@ -390,5 +394,87 @@ def test_live_mind_sentence_compose_on_phrase_matches() -> None:
         assert stored is not None and stored.sentence
         assert "sugar" in stored.sentence.lower() or "approach" in stored.sentence.lower()
         assert info.get("sentence_composed") or info.get("sentence_recall")
+    finally:
+        pipeline.close()
+
+
+def test_live_mind_phrase_recall_triggers_speak() -> None:
+    env = FakeFlyEnv()
+    cfg = LiveMindConfig(
+        backend="in_memory",
+        max_steps=3,
+        llm_mock=True,
+        fly_id="fly_recall_speak",
+        enable_motor_layer=True,
+        console_log=False,
+        speech_cortex=SpeechCortexConfig(
+            enabled=True,
+            backend="in_memory",
+            hear_rms_min=0.05,
+            hear_cooldown_steps=0,
+            speech_interval=1,
+            babble=SpeechBabbleConfig(
+                enabled=True,
+                cooldown_steps=0,
+                min_steps=2,
+                max_steps=6,
+                duration_range=(2, 2),
+                word_bias_explore=1.0,
+            ),
+        ),
+        phrase_grounding=GroundedPhraseConfig(
+            enabled=True,
+            backend="in_memory",
+            mock=True,
+            match_patch_min=0.5,
+            match_audio_min=0.5,
+            match_combined_min=0.5,
+            sentence_compose=False,
+            phrase_recall_speak=True,
+            phrase_recall_speak_cooldown_steps=0,
+            phrase_recall_speak_max_survival_risk=0.9,
+        ),
+    )
+    pipeline = LiveMindPipeline(env, config=cfg)
+    try:
+        assert pipeline.phrase_store is not None
+        patch = [1.0, 0.0, 0.0]
+        audio = [[0.9, 0.1, 0.0]]
+        pipeline.phrase_store.upsert_phrase(
+            GroundedPhrase(
+                phrase_id="rs1",
+                phrase="soft noise",
+                fly_id="fly_recall_speak",
+                patch_vec=patch,
+                spectrogram=audio,
+                confidence=0.8,
+                score=0.8,
+            )
+        )
+        pipeline._speech_eye_image = lambda: SpeechImage(  # type: ignore[method-assign]
+            image_id="eye_rs",
+            path_or_b64_thumb="",
+            patch_vec=patch,
+            step=10,
+        )
+        info: dict = {"hunger": 0.1, "visual_novelty": 0.2, "survival_risk": 0.05}
+        pipeline._step = 10
+        pipeline._ground_or_recall_phrase(
+            alphabet="ma",
+            spectrogram=audio,
+            rms=0.5,
+            voiced=0.3,
+            utterance_id="u_rs",
+            place_id=None,
+            cue="env_audio",
+            source="hear",
+            info=info,
+        )
+        assert info.get("phrase_recall") == "soft noise"
+        assert info.get("phrase_recall_speak") is True
+        assert pipeline.speech_executor.active
+        bias = str(info.get("speech_word_bias") or "").lower()
+        # Forced babble biases toward a token from the recalled phrase.
+        assert bias in ("soft", "noise") or "soft" in bias or "noise" in bias
     finally:
         pipeline.close()
