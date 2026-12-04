@@ -47,7 +47,7 @@ def test_controller_push_replaces_goal_and_mode() -> None:
     assert float(motor.goal[0]) >= 0.4  # locomotion floor
 
     action = ctrl.apply_tick(None)
-    assert action.shape == (5,)
+    assert action.shape == (6,)
     assert abs(float(action[0])) > 0.05
 
     ctrl.push(make_directive(mode="still", plan_name="stop", reason="mind_think", step=2))
@@ -127,7 +127,7 @@ def test_motor_only_does_not_call_embedder() -> None:
     assert info.get("mind_tick") is False
     assert info.get("act_mode") == "act_anything"
     assert info.get("architecture") == "B"
-    assert action.shape == (5,)
+    assert action.shape == (6,)
     pipe.embedder.embed.assert_not_called()
     pipe.embedder.embed_parts.assert_not_called()
     pipe.close()
@@ -198,7 +198,7 @@ def test_mind_think_pushes_act_mode() -> None:
     action2, info2 = pipe.process_motor_only(obs)
     assert info2.get("mind_tick") is False
     assert info2.get("act_mode") == info.get("act_mode")
-    assert action2.shape == (5,)
+    assert action2.shape == (6,)
     pipe.close()
 
 

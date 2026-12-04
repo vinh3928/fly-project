@@ -48,12 +48,19 @@ class FakeLocomotionEnv(FakeFlyEnv):
         super().__init__(cfg)
         self._pos = np.zeros(2, dtype=np.float32)
         self._yaw = 0.0
-        self._goal = np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
+        self._goal = self._stand_goal()
         self._start_pos = self._pos.copy()
         self._prev_pos = self._pos.copy()
         self._prev_yaw = 0.0
         self._fell = False
         self._tracking_errors: list[float] = []
+
+    @staticmethod
+    def _stand_goal() -> np.ndarray:
+        g = np.zeros(MOTOR_GOAL_DIM, dtype=np.float32)
+        g[2] = 0.5
+        g[3] = 0.5
+        return g
 
     def set_goal(self, goal: np.ndarray) -> None:
         g = np.asarray(goal, dtype=np.float32).reshape(-1)
@@ -78,7 +85,7 @@ class FakeLocomotionEnv(FakeFlyEnv):
         self._fell = False
         self._tracking_errors = []
         # Default stand goal; caller / motor layer overrides.
-        self._goal = np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
+        self._goal = self._stand_goal()
         if options and "goal" in options:
             self.set_goal(np.asarray(options["goal"], dtype=np.float32))
         obs = self._write_obs()

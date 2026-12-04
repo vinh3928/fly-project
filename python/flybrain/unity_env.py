@@ -21,8 +21,52 @@ except ImportError:  # pragma: no cover
 
 BEHAVIOR_NAME = "FlyAgent"
 DEFAULT_OBS_DIM = 197
-DEFAULT_ACTION_DIM = 5
+DEFAULT_ACTION_DIM = 6
 DEFAULT_VISION_SIZE = 64
+
+_MLAGENTS_VERSION_PATCHED = False
+
+
+def _patch_mlagents_strictversion() -> None:
+    """mlagents_envs 1.1.0 uses distutils StrictVersion.version — broken on some setuptools.
+
+    Newer setuptools/distutils shims expose StrictVersion without ``.version``, which
+    crashes UnityEnvironment.__init__ with:
+    AttributeError: 'StrictVersion' object has no attribute 'version'
+    """
+    global _MLAGENTS_VERSION_PATCHED
+    if _MLAGENTS_VERSION_PATCHED:
+        return
+    try:
+        import mlagents_envs.environment as env_mod
+        from packaging.version import Version
+    except Exception:
+        return
+
+    def _check_communication_compatibility(
+        unity_com_ver: str, python_api_version: str, unity_package_version: str
+    ) -> bool:
+        unity = Version(str(unity_com_ver))
+        api = Version(str(python_api_version))
+        if unity.major == 0:
+            if unity.major != api.major or unity.minor != api.minor:
+                return False
+        elif unity.major != api.major:
+            return False
+        logger = getattr(env_mod, "logger", None)
+        if logger is not None:
+            logger.info(
+                "Connected to Unity environment with package version %s "
+                "and communication version %s",
+                unity_package_version,
+                unity_com_ver,
+            )
+        return True
+
+    env_mod.UnityEnvironment._check_communication_compatibility = staticmethod(
+        _check_communication_compatibility
+    )
+    _MLAGENTS_VERSION_PATCHED = True
 
 
 def repo_root() -> Path:
@@ -270,6 +314,8 @@ class UnityFlyEnv(gym.Env if gym is not None else object):
                 "mlagents_envs is required. Install with: pip install -e '.[mlagents]'"
             ) from exc
 
+        _patch_mlagents_strictversion()
+
         self.config = config or UnityFlyConfig()
         file_name = resolve_unity_file_name(self.config)
 
@@ -365,10 +411,26 @@ class UnityFlyEnv(gym.Env if gym is not None else object):
             "has_eyes": self._left_eye is not None and self._right_eye is not None,
         }
 
+    def _fit_continuous_action(self, action: np.ndarray) -> np.ndarray:
+        """Pad/truncate to the BehaviorParameters continuous size Unity expects."""
+        flat = np.asarray(action, dtype=np.float32).reshape(-1)
+        need = int(self.action_space.shape[0]) if self.action_space is not None else flat.size
+        if flat.size == need:
+            return flat.reshape(1, -1)
+        out = np.zeros(need, dtype=np.float32)
+        n = min(need, flat.size)
+        out[:n] = flat[:n]
+        # Sensible idle defaults when padding a short locomotion vector.
+        if need > 2 and flat.size <= 2:
+            out[2] = 0.5
+        if need > 3 and flat.size <= 3:
+            out[3] = 0.5
+        return out.reshape(1, -1)
+
     def step(self, action):
         from mlagents_envs.base_env import ActionTuple
 
-        action = np.asarray(action, dtype=np.float32).reshape(1, -1)
+        action = self._fit_continuous_action(action)
         self._env.set_actions(self._behavior, ActionTuple(continuous=action))
         self._env.step()
         self._steps += 1

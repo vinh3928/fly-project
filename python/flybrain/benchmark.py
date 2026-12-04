@@ -248,7 +248,9 @@ def _evaluate_gates(phases: dict[str, Any]) -> dict[str, bool]:
             p0["obs_dim"] == p0["expected_obs_dim"]
             and p0["action_dim"] == p0["expected_action_dim"]
         ),
-        "p4_stm_ok": bool(p4["has_stm"] and p4["has_thought"] and p4["action_dim"] == 5),
+        "p4_stm_ok": bool(
+            p4["has_stm"] and p4["has_thought"] and p4["action_dim"] == DEFAULT_ACTION_DIM
+        ),
         "p5_progress_ok": bool(p5["success"] or p5["distance_reduction"] >= 0.02),
         "p6_progress_ok": bool(
             p6["sugar_consumed"] > 0.0

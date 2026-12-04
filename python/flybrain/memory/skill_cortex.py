@@ -1,6 +1,6 @@
 """Skill cortex: discovered motor programs on a separate Neo4j partition.
 
-Stores timed 5-d goal sequences (groom/touch, dance, …) as candidates that
+Stores timed motor-goal sequences (walk/turn/jump, …) as candidates that
 Father can promote into the reusable skill library. Place-graph Neo4j stays
 on a different cluster; place_id on Context is a soft string reference only.
 """
@@ -19,7 +19,7 @@ import numpy as np
 from flybrain.phase9 import MOTOR_GOAL_DIM
 
 SkillStatus = Literal["candidate", "promoted", "retired"]
-SkillSource = Literal["babble", "father", "seed"]
+SkillSource = Literal["babble", "father", "seed", "demo"]
 
 
 def _utcnow() -> str:
@@ -34,7 +34,7 @@ def _clamp01(value: float, default: float = 0.0) -> float:
 
 
 def _clip_goal(goal: np.ndarray) -> np.ndarray:
-    """Local 5-d clip (avoid importing motor — breaks circular import)."""
+    """Local motor-goal clip (avoid importing motor — breaks circular import)."""
     g = np.asarray(goal, dtype=np.float32).reshape(-1)
     out = np.zeros(MOTOR_GOAL_DIM, dtype=np.float32)
     n = min(MOTOR_GOAL_DIM, g.size)
@@ -44,6 +44,8 @@ def _clip_goal(goal: np.ndarray) -> np.ndarray:
     out[2] = float(np.clip(out[2], 0.0, 1.0))
     out[3] = float(np.clip(out[3], 0.0, 1.0))
     out[4] = float(np.clip(out[4], 0.0, 1.0))
+    if MOTOR_GOAL_DIM > 5:
+        out[5] = float(np.clip(out[5], 0.0, 1.0))
     return out
 
 
@@ -57,6 +59,9 @@ class SkillBabbleConfig:
     max_steps: int = 8
     min_steps: int = 3
     duration_range: tuple[int, int] = (8, 24)
+    # When the promoted Neo4j library is non-empty, prefer replaying a stored
+    # skill (teleop jump etc.) instead of inventing a new anonymous babble.
+    replay_promoted_prob: float = 0.65
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> SkillBabbleConfig:
@@ -77,6 +82,37 @@ class SkillBabbleConfig:
             max_steps=max(1, int(data.get("max_steps", 8))),
             min_steps=max(1, int(data.get("min_steps", 3))),
             duration_range=(lo, hi),
+            replay_promoted_prob=float(
+                np.clip(float(data.get("replay_promoted_prob", 0.65)), 0.0, 1.0)
+            ),
+        )
+
+
+@dataclass
+class SkillDemoConfig:
+    """Father teleop → distill → auto-promote into the skill cortex."""
+
+    enabled: bool = True
+    max_samples: int = 400
+    merge_eps: float = 0.12
+    min_hold_steps: int = 2
+    min_samples: int = 4
+    max_steps: int = 24
+    auto_promote: bool = True
+    playback_once: bool = True
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any] | None) -> SkillDemoConfig:
+        data = dict(raw or {})
+        return cls(
+            enabled=bool(data.get("enabled", True)),
+            max_samples=max(8, int(data.get("max_samples", 400))),
+            merge_eps=float(data.get("merge_eps", 0.12)),
+            min_hold_steps=max(1, int(data.get("min_hold_steps", 2))),
+            min_samples=max(1, int(data.get("min_samples", 4))),
+            max_steps=max(1, int(data.get("max_steps", 24))),
+            auto_promote=bool(data.get("auto_promote", True)),
+            playback_once=bool(data.get("playback_once", True)),
         )
 
 
@@ -93,6 +129,7 @@ class SkillCortexConfig:
     # seconds, <0 = disable Python fallback (Unity may still auto-send when away).
     auto_llm_away_seconds: float = 0.0
     babble: SkillBabbleConfig = field(default_factory=SkillBabbleConfig)
+    demo: SkillDemoConfig = field(default_factory=SkillDemoConfig)
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> SkillCortexConfig:
@@ -108,6 +145,9 @@ class SkillCortexConfig:
             auto_llm_away_seconds=float(data.get("auto_llm_away_seconds", 0.0)),
             babble=SkillBabbleConfig.from_dict(
                 data.get("babble") if isinstance(data.get("babble"), dict) else {}
+            ),
+            demo=SkillDemoConfig.from_dict(
+                data.get("demo") if isinstance(data.get("demo"), dict) else {}
             ),
         )
 
@@ -177,6 +217,20 @@ class SkillProgram:
         if not self.steps:
             return _clip_goal(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32))
         return np.asarray(self.steps[0].goal, dtype=np.float32).copy()
+
+    def l1_goal(self) -> np.ndarray:
+        """Representative goal for L1 scoring — prefer a step that jumps."""
+        if not self.steps:
+            return self.first_goal
+        best = self.first_goal
+        best_jump = -1.0
+        for step in self.steps:
+            g = np.asarray(step.goal, dtype=np.float32).reshape(-1)
+            jump = float(g[5]) if g.size > 5 else 0.0
+            if jump > best_jump:
+                best_jump = jump
+                best = g
+        return _clip_goal(best)
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -27,14 +27,14 @@ HUNGRY_EXPLORE_PENALTY = 0.15
 # Discrete candidate high-level actions for Layer-1 scan.
 # Forward-heavy so motor goals produce visible walking when mind+motor track them.
 _CANDIDATES: list[tuple[str, np.ndarray]] = [
-    ("forward", np.asarray([0.9, 0.0, 0.5, 0.75, 0.0], dtype=np.float32)),
-    ("turn_left", np.asarray([0.65, -0.75, 0.5, 0.7, 0.0], dtype=np.float32)),
-    ("turn_right", np.asarray([0.65, 0.75, 0.5, 0.7, 0.0], dtype=np.float32)),
-    ("stop", np.asarray([0.0, 0.0, 0.5, 0.3, 0.0], dtype=np.float32)),
-    ("feed", np.asarray([0.25, 0.0, 0.5, 0.45, 0.9], dtype=np.float32)),
-    ("explore", np.asarray([0.75, 0.2, 0.5, 0.8, 0.0], dtype=np.float32)),
+    ("forward", np.asarray([0.9, 0.0, 0.5, 0.75, 0.0, 0.0], dtype=np.float32)),
+    ("turn_left", np.asarray([0.65, -0.75, 0.5, 0.7, 0.0, 0.0], dtype=np.float32)),
+    ("turn_right", np.asarray([0.65, 0.75, 0.5, 0.7, 0.0, 0.0], dtype=np.float32)),
+    ("stop", np.asarray([0.0, 0.0, 0.5, 0.3, 0.0, 0.0], dtype=np.float32)),
+    ("feed", np.asarray([0.25, 0.0, 0.5, 0.45, 0.9, 0.0], dtype=np.float32)),
+    ("explore", np.asarray([0.75, 0.2, 0.5, 0.8, 0.0, 0.0], dtype=np.float32)),
     # Mate-seeking roam (sex tendency); locomotor, not object-tied.
-    ("court", np.asarray([0.55, 0.45, 0.5, 0.75, 0.0], dtype=np.float32)),
+    ("court", np.asarray([0.55, 0.45, 0.5, 0.75, 0.0, 0.0], dtype=np.float32)),
 ]
 
 # Roaming candidates take their turn from a sensed cue instead of a fixed offset,
@@ -395,6 +395,17 @@ def score_candidate(
             nxt_v = float(nxt_v + 0.12)
         elif name == "stop":
             nxt_v = float(nxt_v - 0.08)
+    # Promoted Neo4j skills (teleop demo / jump): attractive when exploring safely.
+    act = np.asarray(action, dtype=np.float32).reshape(-1)
+    is_library = str(name).startswith("demo_") or str(name).startswith("skill_")
+    has_jump = act.size > 5 and float(act[5]) >= 0.5
+    if not hungry and (is_library or has_jump):
+        bonus = 0.18
+        if has_jump:
+            bonus += 0.22
+        if calmish or visual_novelty > 0.12 or curiosity_drive > 0.05:
+            bonus += 0.12
+        nxt_v = float(nxt_v + bonus)
     if hungry:
         if name == "feed":
             nxt_v = float(nxt_v + HUNGRY_FEED_BONUS)

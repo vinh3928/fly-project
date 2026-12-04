@@ -21,7 +21,7 @@ SMELL_VEC_DIM = 16
 # Interrupt joint history: L2-normalized concat(patch, smell, sensors).
 INTERRUPT_JOINT_VEC_DIM = PATCH_VEC_DIM + SMELL_VEC_DIM + SENSORS_VEC_DIM  # 268
 
-HIGH_LEVEL_ACTION_DIM = 5
+HIGH_LEVEL_ACTION_DIM = 6
 DEFAULT_OBS_DIM = 197
 
 AFFECT_KEYS = (

@@ -30,6 +30,19 @@ Unity → Python VIEW:
   int32 version, kind (=3 VIEW), request_id
   int32 viewing (0/1) — 1 when Game view focuses Display 4
 
+Unity → Python DEMO_START:
+  int32 version, kind (=4), request_id
+
+Unity → Python DEMO_STOP:
+  int32 version, kind (=5), request_id
+  int32 n_samples
+  float32[n_samples * 6]  — forward,turn,height,frequency,proboscis,jump per sample
+
+Python → Unity DEMO_ACK:
+  int32 version, kind (=6), request_id
+  int32 ok (0/1)
+  string name
+
 Guid must match ``SkillPromoteDebugChannel.cs``.
 """
 
@@ -46,11 +59,16 @@ KIND_SHOW = 0
 KIND_REPLY = 1
 KIND_HIDE = 2
 KIND_VIEW = 3
+KIND_DEMO_START = 4
+KIND_DEMO_STOP = 5
+KIND_DEMO_ACK = 6
 
 SOURCE_ACCEPT = 0
 SOURCE_ASK_LLM = 1
 SOURCE_REFUSE = 2
 SOURCE_TEST = 3
+
+DEMO_GOAL_DIM = 6
 
 SOURCE_NAMES = {
     SOURCE_ACCEPT: "accept",
@@ -101,6 +119,71 @@ def pack_hide_message(*, request_id: int) -> bytes:
     import struct
 
     return struct.pack("<iii", int(PROTOCOL_VERSION), int(KIND_HIDE), int(request_id))
+
+
+def pack_demo_start_message(*, request_id: int) -> bytes:
+    import struct
+
+    return struct.pack("<iii", int(PROTOCOL_VERSION), int(KIND_DEMO_START), int(request_id))
+
+
+def pack_demo_stop_message(*, request_id: int, samples: list[float]) -> bytes:
+    """Pack DEMO_STOP with a flat list of floats (n*5)."""
+    import struct
+
+    flat = [float(x) for x in samples]
+    if len(flat) % DEMO_GOAL_DIM != 0:
+        raise ValueError(f"demo samples length {len(flat)} not divisible by {DEMO_GOAL_DIM}")
+    n = len(flat) // DEMO_GOAL_DIM
+    header = struct.pack(
+        "<iiii", int(PROTOCOL_VERSION), int(KIND_DEMO_STOP), int(request_id), int(n)
+    )
+    body = struct.pack(f"<{len(flat)}f", *flat) if flat else b""
+    return header + body
+
+
+def parse_demo_stop_message(raw: bytes) -> dict[str, Any]:
+    import struct
+
+    if len(raw) < 16:
+        return {
+            "version": 0,
+            "kind": KIND_DEMO_STOP,
+            "request_id": 0,
+            "n_samples": 0,
+            "samples": [],
+        }
+    version, kind, request_id, n = struct.unpack_from("<iiii", raw, 0)
+    n = max(0, int(n))
+    need = n * DEMO_GOAL_DIM
+    offset = 16
+    samples: list[float] = []
+    if need > 0 and len(raw) >= offset + need * 4:
+        samples = list(struct.unpack_from(f"<{need}f", raw, offset))
+    return {
+        "version": int(version),
+        "kind": int(kind),
+        "request_id": int(request_id),
+        "n_samples": n,
+        "samples": samples,
+    }
+
+
+def pack_demo_ack_message(*, request_id: int, ok: bool, name: str = "") -> bytes:
+    import struct
+
+    raw_name = _ascii(name).encode("ascii")
+    return (
+        struct.pack(
+            "<iiii",
+            int(PROTOCOL_VERSION),
+            int(KIND_DEMO_ACK),
+            int(request_id),
+            1 if ok else 0,
+        )
+        + struct.pack("<i", len(raw_name))
+        + raw_name
+    )
 
 
 def parse_reply_message(raw: bytes) -> dict[str, Any]:
@@ -364,8 +447,10 @@ class SkillPromoteChannel:
         self._impl: Any = None
         self._OutgoingMessage: Any = None
         self._pending_replies: list[dict[str, Any]] = []
+        self._pending_demos: list[dict[str, Any]] = []
         self.last_show: dict[str, Any] | None = None
         self.user_on_display4: bool | None = None
+        self.demo_recording: bool = False
         self._view_request_id: int = 0
         try:
             from mlagents_envs.side_channel.side_channel import (
@@ -389,6 +474,36 @@ class SkillPromoteChannel:
                         viewing = int(msg.read_int32())
                         outer.user_on_display4 = bool(viewing)
                         outer._view_request_id = int(request_id)
+                        return
+                    if kind == KIND_DEMO_START:
+                        outer.demo_recording = True
+                        outer._pending_demos.append(
+                            {
+                                "version": version,
+                                "kind": kind,
+                                "request_id": request_id,
+                                "event": "start",
+                                "samples": [],
+                                "n_samples": 0,
+                            }
+                        )
+                        return
+                    if kind == KIND_DEMO_STOP:
+                        n = max(0, int(msg.read_int32()))
+                        samples: list[float] = []
+                        for _ in range(n * DEMO_GOAL_DIM):
+                            samples.append(float(msg.read_float32()))
+                        outer.demo_recording = False
+                        outer._pending_demos.append(
+                            {
+                                "version": version,
+                                "kind": kind,
+                                "request_id": request_id,
+                                "event": "stop",
+                                "samples": samples,
+                                "n_samples": n,
+                            }
+                        )
                         return
                     if kind != KIND_REPLY:
                         return
@@ -501,8 +616,59 @@ class SkillPromoteChannel:
         self.user_on_display4 = bool(viewing)
         self._view_request_id = int(request_id)
 
+    def pop_demo(self) -> dict[str, Any] | None:
+        if not self._pending_demos:
+            return None
+        return self._pending_demos.pop(0)
+
+    def inject_demo_start_for_tests(self, *, request_id: int = 1) -> None:
+        self.demo_recording = True
+        self._pending_demos.append(
+            {
+                "version": PROTOCOL_VERSION,
+                "kind": KIND_DEMO_START,
+                "request_id": int(request_id),
+                "event": "start",
+                "samples": [],
+                "n_samples": 0,
+            }
+        )
+
+    def inject_demo_stop_for_tests(
+        self,
+        *,
+        request_id: int = 1,
+        samples: list[float] | None = None,
+    ) -> None:
+        flat = list(samples or [])
+        n = len(flat) // DEMO_GOAL_DIM
+        self.demo_recording = False
+        self._pending_demos.append(
+            {
+                "version": PROTOCOL_VERSION,
+                "kind": KIND_DEMO_STOP,
+                "request_id": int(request_id),
+                "event": "stop",
+                "samples": flat[: n * DEMO_GOAL_DIM],
+                "n_samples": n,
+            }
+        )
+
+    def send_demo_ack(self, *, request_id: int, ok: bool, name: str = "") -> None:
+        if self._impl is None or self._OutgoingMessage is None:
+            return
+        msg = self._OutgoingMessage()
+        msg.write_int32(int(PROTOCOL_VERSION))
+        msg.write_int32(int(KIND_DEMO_ACK))
+        msg.write_int32(int(request_id))
+        msg.write_int32(1 if ok else 0)
+        msg.write_string(_ascii(name))
+        self._impl.queue_message_to_send(msg)
+
     def clear(self) -> None:
         self._pending_replies.clear()
+        self._pending_demos.clear()
         self.last_show = None
         self.user_on_display4 = None
+        self.demo_recording = False
         self._view_request_id = 0

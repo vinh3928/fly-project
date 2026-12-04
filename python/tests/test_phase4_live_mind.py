@@ -36,7 +36,7 @@ def test_live_mind_fake_smoke() -> None:
     assert last["stm_id"] is not None
     assert last["thought_id"] is not None
     assert last["devil_critique"]
-    assert len(last["intent"]["action"]) == 5
+    assert len(last["intent"]["action"]) == 6
     assert "joy" in last["affect"]
     assert "judgement" in last
     assert "personality" in last

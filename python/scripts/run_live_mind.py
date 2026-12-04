@@ -377,7 +377,13 @@ def main(argv: list[str] | None = None) -> int:
     if wait_unity_fly_menu:
         import numpy as np
 
-        idle = np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
+        # Match FlyAgent continuous size (forward,turn,height,freq,proboscis,jump).
+        act_dim = int(getattr(getattr(env, "action_space", None), "shape", (6,))[0] or 6)
+        idle = np.zeros(act_dim, dtype=np.float32)
+        if act_dim > 2:
+            idle[2] = 0.5
+        if act_dim > 3:
+            idle[3] = 0.5
 
         def _pump() -> None:
             step = getattr(env, "step", None)

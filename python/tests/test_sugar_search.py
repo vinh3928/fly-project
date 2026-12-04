@@ -443,7 +443,7 @@ def test_motor_set_goal_allow_pivot_skips_floor():
     motor = MotorLayer()
     goal = orient_goal(np.asarray([0.5, 0.0, 0.4, 0.6, 0.2], dtype=np.float32), 0.0, -1.0)
     motor.set_goal(goal, allow_pivot=True)
-    assert motor.goal.tolist() == pytest.approx([0.0, -1.0, 0.4, 0.6, 0.2])
+    assert motor.goal.tolist() == pytest.approx([0.0, -1.0, 0.4, 0.6, 0.2, 0.0])
     motor.set_goal(goal)
     assert float(motor.goal[0]) >= 0.4
 

@@ -20,7 +20,7 @@ from flybrain.signals import SignalBuilder
 def test_phase4_constants() -> None:
     assert TOTAL_EMBEDDING_DIM == 272
     assert len(AFFECT_KEYS) == AFFECT_DIM == AFFECT_VEC_DIM
-    assert HIGH_LEVEL_ACTION_DIM == 5
+    assert HIGH_LEVEL_ACTION_DIM == 6
     assert EYE_VEC_DIM == 128
     assert SENSORS_VEC_DIM == 192
     assert STATUS_VEC_DIM == 32

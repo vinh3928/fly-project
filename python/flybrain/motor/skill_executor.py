@@ -9,6 +9,8 @@ import numpy as np
 
 from flybrain.memory.skill_cortex import SkillProgram, SkillStep
 from flybrain.motor.layer import clip_goal
+from flybrain.motor.skill_demo import goal_has_locomotion
+from flybrain.phase9 import MOTOR_GOAL_DIM
 
 
 @dataclass
@@ -51,7 +53,13 @@ class SkillExecutor:
 
     def start(self, program: SkillProgram) -> None:
         self.program = program
-        self.step_index = 0
+        # Skip teleop lead-in stands so Neo4j replay starts on real motion/jump.
+        start_idx = 0
+        if program.steps:
+            last = len(program.steps) - 1
+            while start_idx < last and not goal_has_locomotion(program.steps[start_idx].goal):
+                start_idx += 1
+        self.step_index = int(start_idx)
         self.ticks_in_step = 0
         self.preempted = False
         self._motion_samples = []
@@ -106,7 +114,7 @@ class SkillExecutor:
                 active=False,
                 finished=True,
                 plan_name="idle",
-                goal=clip_goal(np.zeros(5, dtype=np.float32)),
+                goal=clip_goal(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32)),
                 step_index=self.step_index,
                 skill_id="",
                 skill_name="",
@@ -118,7 +126,7 @@ class SkillExecutor:
                 active=False,
                 finished=True,
                 plan_name=f"skill_{self.program.name}",
-                goal=clip_goal(np.zeros(5, dtype=np.float32)),
+                goal=clip_goal(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32)),
                 step_index=self.step_index,
                 skill_id=self.program.skill_id,
                 skill_name=self.program.name,

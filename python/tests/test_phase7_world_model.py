@@ -289,3 +289,25 @@ def test_world_model_rollout_and_train_improves() -> None:
         seed=1,
     )
     assert metrics["eval_loss"] <= metrics["baseline_loss"] + 1e-5
+
+
+def test_world_model_loads_action_dim_5_checkpoint_into_6() -> None:
+    """Jump channel bump: old latent+5 checkpoints must load into latent+6 models."""
+    old = NextStateWorldModel(latent_dim=256, action_dim=5, hidden_dim=512)
+    with torch.no_grad():
+        old.net[0].weight.fill_(0.1)
+        old.net[0].bias.fill_(0.2)
+    ckpt = {"model": old.state_dict()}
+
+    neu = NextStateWorldModel(latent_dim=256, action_dim=6, hidden_dim=512)
+    neu.load_compatible_state_dict(ckpt)
+    assert neu.net[0].weight.shape == (512, 262)
+    # Copied columns match; new jump column is zero.
+    assert torch.allclose(neu.net[0].weight[:, :261], old.net[0].weight)
+    assert torch.count_nonzero(neu.net[0].weight[:, 261]) == 0
+
+    z = torch.randn(1, 256)
+    y5 = neu(z, torch.randn(1, 5))
+    y6 = neu(z, torch.randn(1, 6))
+    assert y5.shape == (1, 256)
+    assert y6.shape == (1, 256)

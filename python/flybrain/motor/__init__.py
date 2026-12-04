@@ -27,6 +27,7 @@ from .skill_babble import (
     sample_combo_program,
     score_babble_episode,
 )
+from .skill_demo import build_demo_skill, distill_trajectory_to_steps, goals_from_flat_samples
 from .skill_executor import SkillExecutor, SkillPlaybackFrame
 
 __all__ = [
@@ -43,10 +44,13 @@ __all__ = [
     "PRIMITIVES",
     "babble_gate",
     "build_candidate_skill",
+    "build_demo_skill",
     "clip_goal",
     "compute_locomotion_reward",
+    "distill_trajectory_to_steps",
     "ensure_locomotion_floor",
     "goal_from_intent",
+    "goals_from_flat_samples",
     "make_directive",
     "mode_for_plan",
     "orient_goal",

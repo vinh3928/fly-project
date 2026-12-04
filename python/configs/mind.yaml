@@ -71,6 +71,18 @@ skill_cortex:
     max_steps: 8
     min_steps: 3
     duration_range: [8, 24]
+    # Replay promoted Neo4j skills (teleop jump/demo) instead of inventing new.
+    replay_promoted_prob: 0.65
+  # Father teleop on Display 4: Record → distill → auto-promote demo_move_*.
+  demo:
+    enabled: true
+    max_samples: 400
+    merge_eps: 0.12
+    min_hold_steps: 2
+    min_samples: 4
+    max_steps: 24
+    auto_promote: true
+    playback_once: true
   promote_min_score: 0.4
   # Auto Ask-LLM when Display 4 is not focused (0=immediate, >0=grace, <0=off).
   # Does not freeze the fly; only Display 4 HITL focus stops motion.
@@ -200,7 +212,7 @@ thinking:
 # Phase 7: two-layer next-state + low-load retrospective
 world_model:
   latent_dim: 256
-  action_dim: 5
+  action_dim: 6
   hidden_dim: 512
   checkpoint_path: checkpoints/world_model.pt
   rollout_horizon: 2
@@ -243,8 +255,8 @@ motor:
   min_forward: 0.4
   checkpoint_path: checkpoints/motor_policy.pt
   obs_dim: 197
-  goal_dim: 5
-  action_dim: 5
+  goal_dim: 6
+  action_dim: 6
 
 # Phase 8: curiosity-driven exploration (novelty + prediction error, homeostatic gates)
 curiosity:
@@ -259,7 +271,7 @@ curiosity:
   explore_action_boost: 0.45
   explore_candidate_bonus: 0.22
   latent_dim: 256
-  action_dim: 5
+  action_dim: 6
   novelty:
     grid_cell_size: 0.1
     first_visit_bonus: 1.0

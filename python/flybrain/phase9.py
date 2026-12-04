@@ -1,12 +1,13 @@
 """Phase 9 constants: goal-conditioned motor layer (architecture B)."""
 
-# Mind goals and motor actions share the high-level 5-d interface.
-MOTOR_GOAL_DIM = 5
-MOTOR_ACTION_DIM = 5
+# Mind goals and motor actions share the high-level interface:
+# forward, turn, height, frequency, proboscis, jump.
+MOTOR_GOAL_DIM = 6
+MOTOR_ACTION_DIM = 6
 
 # Vector obs for goal-conditioned motor training = body vector + goal.
 BODY_OBS_DIM = 197
-MOTOR_TRAINING_OBS_DIM = BODY_OBS_DIM + MOTOR_GOAL_DIM  # 202
+MOTOR_TRAINING_OBS_DIM = BODY_OBS_DIM + MOTOR_GOAL_DIM  # 203
 
 # Live mind: think less often than the motor steps.
 DEFAULT_MIND_INTERVAL = 40

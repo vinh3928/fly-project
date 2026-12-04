@@ -25,7 +25,7 @@ from flybrain.thinking.retrospective import RetrospectiveConfig, can_investigate
 from flybrain.vision.novelty import stereo_patch_embedding
 
 # Hard-stop goal: zero locomotion; height/freq mid; no proboscis.
-STOP_GOAL = np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
+STOP_GOAL = np.asarray([0.0, 0.0, 0.5, 0.5, 0.0, 0.0], dtype=np.float32)
 
 # Summary keys treated as external senses (amplified during deep thought).
 _DEEP_THOUGHT_SENSE_KEYS = (

@@ -32,7 +32,7 @@ def _transition(obs_dim: int = 8, reward: float = 0.0, done: bool = False) -> Tr
 
 def test_obs_action_dim_constants_match_fake_env() -> None:
     assert DEFAULT_OBS_DIM == 197
-    assert DEFAULT_ACTION_DIM == 5
+    assert DEFAULT_ACTION_DIM == 6
     env = FakeFlyEnv()
     assert env.observation_space.shape == (DEFAULT_OBS_DIM,)
     assert env.action_space.shape == (DEFAULT_ACTION_DIM,)

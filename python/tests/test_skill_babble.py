@@ -15,6 +15,7 @@ from flybrain.motor.skill_babble import (
     sample_combo_program,
     score_babble_episode,
 )
+from flybrain.phase9 import MOTOR_GOAL_DIM
 
 
 def test_sample_babble_open_combo() -> None:
@@ -27,11 +28,12 @@ def test_sample_babble_open_combo() -> None:
     assert 3 <= len(steps) <= 6
     for step in steps:
         g = np.asarray(step.goal, dtype=np.float32)
-        assert g.shape == (5,)
+        assert g.shape == (MOTOR_GOAL_DIM,)
         assert -1.0 <= float(g[0]) <= 1.0
         assert -1.0 <= float(g[1]) <= 1.0
         assert 0.0 <= float(g[2]) <= 1.0
         assert 0.0 <= float(g[4]) <= 1.0
+        assert 0.0 <= float(g[5]) <= 1.0
         assert 8 <= int(step.duration_steps) <= 16
     # Primitive tags should be drawn from the open set.
     prim_tags = [t for t in tags if t in PRIMITIVES]

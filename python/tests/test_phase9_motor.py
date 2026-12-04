@@ -12,21 +12,30 @@ from flybrain.motor import (
     compute_locomotion_reward,
     goal_from_intent,
 )
-from flybrain.phase9 import MAX_TRACKING_ERROR, MIN_FORWARD_DISPLACEMENT
+from flybrain.motor.layer import clip_goal
+from flybrain.phase9 import MAX_TRACKING_ERROR, MIN_FORWARD_DISPLACEMENT, MOTOR_GOAL_DIM
 from flybrain.pipeline.live_mind import LiveMindConfig, LiveMindPipeline, make_live_env
 from flybrain.training.train_motor_layer import train_motor_policy
 
 
 def test_heuristic_tracker_approaches_goal() -> None:
     tracker = HeuristicMotorTracker(smoothing=0.5, max_delta=0.5)
-    goal = np.asarray([1.0, -0.5, 0.5, 0.8, 0.0], dtype=np.float32)
-    tracker.reset(np.zeros(5, dtype=np.float32))
+    goal = clip_goal(np.asarray([1.0, -0.5, 0.5, 0.8, 0.0], dtype=np.float32))
+    tracker.reset(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32))
     err0 = float(np.mean(np.abs(tracker.command - goal)))
     for _ in range(20):
         tracker.act(goal)
     err1 = float(np.mean(np.abs(tracker.command - goal)))
     assert err1 < err0
     assert err1 < 0.2
+
+
+def test_heuristic_tracker_snaps_jump_pulse() -> None:
+    tracker = HeuristicMotorTracker(smoothing=0.2, max_delta=0.15)
+    tracker.reset(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32))
+    goal = clip_goal(np.asarray([0.0, 0.0, 0.5, 0.5, 0.0, 1.0], dtype=np.float32))
+    out = tracker.act(goal)
+    assert float(out[5]) >= 0.99
 
 
 def test_locomotion_reward_prefers_tracking() -> None:
@@ -81,9 +90,16 @@ def test_live_mind_architecture_b_mind_interval() -> None:
 
 def test_goal_from_intent() -> None:
     g = goal_from_intent(
-        {"forward": 0.8, "turn": -0.2, "height": 0.5, "frequency": 0.6, "proboscis": 0.1}
+        {
+            "forward": 0.8,
+            "turn": -0.2,
+            "height": 0.5,
+            "frequency": 0.6,
+            "proboscis": 0.1,
+            "jump": 0.0,
+        }
     )
-    assert g.shape == (5,)
+    assert g.shape == (MOTOR_GOAL_DIM,)
     assert abs(float(g[0]) - 0.8) < 1e-5
 
 
@@ -155,4 +171,4 @@ def test_train_motor_policy_smoke(tmp_path) -> None:
     assert metrics["loss"] >= 0.0
     layer = MotorLayer(MotorLayerConfig(mode="learned", checkpoint_path=str(ckpt)))
     action = layer.act(np.zeros(197, dtype=np.float32))
-    assert action.shape == (5,)
+    assert action.shape == (MOTOR_GOAL_DIM,)

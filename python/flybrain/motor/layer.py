@@ -23,6 +23,8 @@ def clip_goal(goal: np.ndarray) -> np.ndarray:
     out[2] = float(np.clip(out[2], 0.0, 1.0))
     out[3] = float(np.clip(out[3], 0.0, 1.0))
     out[4] = float(np.clip(out[4], 0.0, 1.0))
+    if MOTOR_GOAL_DIM > 5:
+        out[5] = float(np.clip(out[5], 0.0, 1.0))
     return out
 
 
@@ -46,7 +48,11 @@ def ensure_locomotion_floor(
         abs(float(g[0])) <= stop_forward_eps
         and abs(float(g[1])) <= stop_forward_eps
         and float(g[4]) < 0.4
+        and (g.size < 6 or float(g[5]) < 0.5)
     ):
+        return g
+    # Jump pulse: keep stance / takeoff as authored (no walk floor).
+    if g.size >= 6 and float(g[5]) >= 0.5:
         return g
     # Feeding with proboscis: allow slow approach but keep some crawl.
     if float(g[4]) >= 0.5:
@@ -94,6 +100,7 @@ def goal_from_intent(intent: dict[str, Any] | None, action: np.ndarray | None = 
                 float(intent.get("height", 0.5)),
                 float(intent.get("frequency", 0.5)),
                 float(intent.get("proboscis", 0.0)),
+                float(intent.get("jump", 0.0)),
             ],
             dtype=np.float32,
         )
@@ -126,14 +133,17 @@ class HeuristicMotorTracker:
     def __init__(self, *, smoothing: float = 0.35, max_delta: float = 0.45) -> None:
         self.smoothing = float(np.clip(smoothing, 0.05, 1.0))
         self.max_delta = float(max(0.05, max_delta))
-        self._command = np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
+        self._command = clip_goal(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32))
+        self._command[2] = 0.5
+        self._command[3] = 0.5
 
     def reset(self, goal: np.ndarray | None = None) -> None:
-        self._command = (
-            clip_goal(goal)
-            if goal is not None
-            else np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
-        )
+        if goal is not None:
+            self._command = clip_goal(goal)
+        else:
+            self._command = clip_goal(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32))
+            self._command[2] = 0.5
+            self._command[3] = 0.5
 
     @property
     def command(self) -> np.ndarray:
@@ -145,6 +155,9 @@ class HeuristicMotorTracker:
         blended = (1.0 - self.smoothing) * self._command + self.smoothing * target
         delta = np.clip(blended - self._command, -self.max_delta, self.max_delta)
         self._command = clip_goal(self._command + delta)
+        # Jump is a one-shot pulse — never smooth it or the Unity trigger never fires.
+        if MOTOR_GOAL_DIM > 5:
+            self._command[5] = float(target[5])
         return self._command.copy()
 
 
@@ -154,8 +167,8 @@ class MotorPolicyNet(nn.Module):
     def __init__(
         self,
         obs_dim: int = 197,
-        goal_dim: int = 5,
-        action_dim: int = 5,
+        goal_dim: int = MOTOR_GOAL_DIM,
+        action_dim: int = MOTOR_ACTION_DIM,
         hidden: int = 128,
     ) -> None:
         super().__init__()
@@ -163,12 +176,15 @@ class MotorPolicyNet(nn.Module):
         self.obs_proj = nn.Linear(min(64, obs_dim), 64)
         self.obs_dim = obs_dim
         self.goal_dim = goal_dim
+        self.action_dim = action_dim
+        # Network predicts the classic 5 locomotion channels; jump is pass-through
+        # from the goal so old 5-d checkpoints still load with strict=False padding.
         self.net = nn.Sequential(
             nn.Linear(64 + goal_dim, hidden),
             nn.ReLU(inplace=True),
             nn.Linear(hidden, hidden),
             nn.ReLU(inplace=True),
-            nn.Linear(hidden, action_dim),
+            nn.Linear(hidden, 5),
             nn.Tanh(),
         )
 
@@ -183,14 +199,23 @@ class MotorPolicyNet(nn.Module):
 
     def forward(self, obs: torch.Tensor, goal: torch.Tensor) -> torch.Tensor:
         z = self._encode_obs(obs)
+        g = goal
+        if g.shape[-1] < self.goal_dim:
+            pad = torch.zeros(
+                *g.shape[:-1], self.goal_dim - g.shape[-1], device=g.device, dtype=g.dtype
+            )
+            g = torch.cat([g, pad], dim=-1)
+        elif g.shape[-1] > self.goal_dim:
+            g = g[..., : self.goal_dim]
         # Map tanh outs: dims 2..4 should be [0,1]; shift after.
-        raw = self.net(torch.cat([z, goal], dim=-1))
+        raw = self.net(torch.cat([z, g], dim=-1))
         forward = raw[..., 0:1]
         turn = raw[..., 1:2]
         height = 0.5 * (raw[..., 2:3] + 1.0)
         frequency = 0.5 * (raw[..., 3:4] + 1.0)
         proboscis = 0.5 * (raw[..., 4:5] + 1.0)
-        return torch.cat([forward, turn, height, frequency, proboscis], dim=-1)
+        jump = g[..., 5:6] if g.shape[-1] > 5 else torch.zeros_like(forward)
+        return torch.cat([forward, turn, height, frequency, proboscis, jump], dim=-1)
 
 
 class LearnedMotorTracker:
@@ -198,7 +223,9 @@ class LearnedMotorTracker:
         self.policy = policy.to(device)
         self.policy.eval()
         self.device = device
-        self._command = np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
+        self._command = clip_goal(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32))
+        self._command[2] = 0.5
+        self._command[3] = 0.5
 
     def reset(self, goal: np.ndarray | None = None) -> None:
         self._command = clip_goal(goal) if goal is not None else self._command
@@ -226,7 +253,9 @@ class MotorLayer:
 
     def __init__(self, config: MotorLayerConfig | None = None) -> None:
         self.config = config or MotorLayerConfig()
-        self.goal = np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
+        self.goal = clip_goal(np.zeros(MOTOR_GOAL_DIM, dtype=np.float32))
+        self.goal[2] = 0.5
+        self.goal[3] = 0.5
         self._tracker: HeuristicMotorTracker | LearnedMotorTracker
         if self.config.mode == "learned":
             policy = MotorPolicyNet(

@@ -958,7 +958,7 @@ def test_patch_grid_history_cache_api_compat() -> None:
 
 
 def test_stop_goal_is_zero_locomotion() -> None:
-    assert STOP_GOAL.shape == (5,)
+    assert STOP_GOAL.shape == (6,)
     assert float(STOP_GOAL[0]) == 0.0
     assert float(STOP_GOAL[1]) == 0.0
 

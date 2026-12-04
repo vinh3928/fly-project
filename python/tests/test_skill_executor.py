@@ -67,3 +67,30 @@ def test_executor_episode_stats() -> None:
     assert stats["skill_id"] == "ex-1"
     assert stats["completed"] is True
     assert float(stats["novelty_during"]) > 0.0
+
+
+def test_executor_skips_leading_standstill() -> None:
+    prog = SkillProgram(
+        skill_id="ex-idle",
+        name="demo_move_jump",
+        status="promoted",
+        steps=[
+            SkillStep(
+                goal=np.asarray([0.0, 0.0, 0.55, 0.45, 0.0, 0.0], dtype=np.float32),
+                duration_steps=40,
+            ),
+            SkillStep(
+                goal=np.asarray([0.2, 0.0, 0.55, 0.7, 0.0, 1.0], dtype=np.float32),
+                duration_steps=2,
+            ),
+        ],
+        tags=["demo", "jump"],
+        source="demo",
+        fly_id="fly_x",
+    )
+    ex = SkillExecutor()
+    ex.start(prog)
+    assert ex.step_index == 1
+    frame = ex.tick()
+    assert frame.active
+    assert float(frame.goal[5]) >= 0.5

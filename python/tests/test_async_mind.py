@@ -194,13 +194,13 @@ def test_motor_acts_every_step_while_thought_in_flight_then_commits():
     ticks = pipe._mind_ticks
 
     action, info = pipe.process_async_step(obs)
-    assert action.shape == (5,)
+    assert action.shape == (6,)
     assert info["mind_tick"] is False
     assert info["async_mind"]["inflight"] == MIND_JOB_THINK
 
     pipe._step += 1
     action, info = pipe.process_async_step(obs)  # mind still busy: motor keeps going
-    assert action.shape == (5,) and info["mind_tick"] is False
+    assert action.shape == (6,) and info["mind_tick"] is False
     assert pipe.mind_scheduler.submitted == 1
 
     ex.run_all()

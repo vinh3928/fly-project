@@ -56,7 +56,10 @@ from flybrain.motor import (
     SkillExecutor,
     babble_gate,
     build_candidate_skill,
+    build_demo_skill,
+    distill_trajectory_to_steps,
     goal_from_intent,
+    goals_from_flat_samples,
     make_directive,
     mode_for_plan,
     orient_goal,
@@ -537,7 +540,7 @@ class LiveMindConfig:
     vision_checkpoint: str | None = None
     world_model_checkpoint: str | None = None
     world_model_latent_dim: int = 256
-    world_model_action_dim: int = 5
+    world_model_action_dim: int = 6
     world_model_hidden_dim: int = 512
     priorities: dict[str, Any] | None = None
     retrospective: dict[str, Any] | None = None
@@ -639,7 +642,7 @@ class LiveMindConfig:
             vision_checkpoint=(vn.get("train") or {}).get("checkpoint_path"),
             world_model_checkpoint=wm.get("checkpoint_path"),
             world_model_latent_dim=int(wm.get("latent_dim", 256)),
-            world_model_action_dim=int(wm.get("action_dim", 5)),
+            world_model_action_dim=int(wm.get("action_dim", 6)),
             world_model_hidden_dim=int(wm.get("hidden_dim", 512)),
             priorities=dict(wm.get("priorities") or {}),
             retrospective=dict(wm.get("retrospective") or {}),
@@ -1417,8 +1420,9 @@ class LiveMindPipeline:
         except Exception:
             thinking.extra_action_candidates = []
             return
+        # Use l1_goal (prefers jump steps) so teleop demos are choosable by name.
         thinking.extra_action_candidates = [
-            (str(p.name), np.asarray(p.first_goal, dtype=np.float32)) for p in promoted if p.steps
+            (str(p.name), np.asarray(p.l1_goal(), dtype=np.float32)) for p in promoted if p.steps
         ]
 
     def _lookup_promoted_skill(self, name: str) -> SkillProgram | None:
@@ -1435,9 +1439,11 @@ class LiveMindPipeline:
     def _start_skill_playback(self, program: SkillProgram, *, candidate: bool = False) -> None:
         self.skill_executor.start(program)
         self._skill_playing_candidate = bool(candidate)
-        # Install first step without advancing duration; caller ticks next.
+        # Install current step (after idle-lead skip) without advancing duration.
         if self.act_controller is not None and self.motor is not None and program.steps:
-            step0 = program.steps[0]
+            idx = int(self.skill_executor.step_index)
+            idx = min(max(0, idx), len(program.steps) - 1)
+            step0 = program.steps[idx]
             self._push_motor_directive(
                 mode="act_anything",
                 plan_name=f"skill_{program.name}",
@@ -1518,6 +1524,7 @@ class LiveMindPipeline:
 
     def _poll_skill_promote_ui(self) -> None:
         """Non-blocking: accept / ask_llm / refuse on Display 4; motor keeps running."""
+        self._poll_skill_demo()
         if not self._skill_promote_showing and not self._skill_promote_queue:
             return
         reply = self.skill_promote.pop_reply(self._skill_promote_request_id)
@@ -1554,6 +1561,111 @@ class LiveMindPipeline:
         if source in ("accept", "refuse"):
             self._resolve_skill_promote_decision(skill_id, source=source, name=name)
             return
+
+    def _demo_config(self):
+        cfg = getattr(self, "skill_cortex_config", None)
+        return getattr(cfg, "demo", None) if cfg is not None else None
+
+    def _poll_skill_demo(self) -> None:
+        """Ingest Father teleop DEMO_START/STOP → distill → auto-promote."""
+        demo_cfg = self._demo_config()
+        if demo_cfg is None or not bool(getattr(demo_cfg, "enabled", True)):
+            # Still drain the queue so stale START flags don't stick.
+            while True:
+                evt = self.skill_promote.pop_demo()
+                if evt is None:
+                    break
+            return
+
+        while True:
+            evt = self.skill_promote.pop_demo()
+            if evt is None:
+                break
+            event = str(evt.get("event") or "")
+            request_id = int(evt.get("request_id") or 0)
+            if event == "start":
+                if self.skill_executor.active:
+                    self.skill_executor.preempt("demo_start")
+                    self._finish_skill_episode_if_needed()
+                if self.config.console_log:
+                    print(f"skill_demo_start step={self._step} req={request_id}", flush=True)
+                continue
+            if event != "stop":
+                continue
+            self._ingest_demo_stop(evt)
+
+    def _ingest_demo_stop(self, evt: dict[str, Any]) -> None:
+        demo_cfg = self._demo_config()
+        request_id = int(evt.get("request_id") or 0)
+        samples = list(evt.get("samples") or [])
+        name = ""
+        ok = False
+        try:
+            if self.skill_cortex is None:
+                raise RuntimeError("skill cortex disabled")
+            goals = goals_from_flat_samples(samples)
+            max_samples = int(getattr(demo_cfg, "max_samples", 400) or 400)
+            if len(goals) > max_samples:
+                goals = goals[:max_samples]
+            steps = distill_trajectory_to_steps(
+                goals,
+                merge_eps=float(getattr(demo_cfg, "merge_eps", 0.12)),
+                max_steps=int(getattr(demo_cfg, "max_steps", 24)),
+                min_hold_steps=int(getattr(demo_cfg, "min_hold_steps", 2)),
+                min_samples=int(getattr(demo_cfg, "min_samples", 4)),
+            )
+            program = build_demo_skill(
+                fly_id=self.config.fly_id,
+                steps=steps,
+                step=int(self._step),
+            )
+            stored = self.skill_cortex.upsert_skill(program)
+            promoted = stored
+            if bool(getattr(demo_cfg, "auto_promote", True)):
+                promoted = (
+                    self.skill_cortex.promote_skill(
+                        stored.skill_id,
+                        name=stored.name,
+                        tags=["demo", "auto"],
+                    )
+                    or stored
+                )
+            self._refresh_skill_candidates()
+            name = str(promoted.name)
+            ok = True
+            max_jump = 0.0
+            for step in promoted.steps:
+                g = np.asarray(step.goal, dtype=np.float32).reshape(-1)
+                if g.size > 5:
+                    max_jump = max(max_jump, float(g[5]))
+            if self.config.console_log:
+                print(
+                    f"skill_demo_promoted name={name} steps={len(promoted.steps)} "
+                    f"samples={len(goals)} max_jump={max_jump:.2f} "
+                    f"playback={bool(getattr(demo_cfg, 'playback_once', True))} "
+                    f"step={self._step}",
+                    flush=True,
+                )
+            if bool(getattr(demo_cfg, "playback_once", True)):
+                self._start_skill_playback(promoted, candidate=False)
+        except Exception as exc:
+            if self.config.console_log:
+                print(f"skill_demo_error step={self._step} err={exc}", flush=True)
+        try:
+            self.skill_promote.send_demo_ack(request_id=request_id, ok=ok, name=name)
+        except Exception:
+            pass
+
+    def _idle_goal(self) -> np.ndarray:
+        from flybrain.phase9 import MOTOR_GOAL_DIM
+
+        g = np.zeros(MOTOR_GOAL_DIM, dtype=np.float32)
+        g[2] = 0.5
+        g[3] = 0.5
+        return g
+
+    def _demo_recording_active(self) -> bool:
+        return bool(getattr(self.skill_promote, "demo_recording", False))
 
     def _maybe_auto_ask_llm_when_away(self) -> None:
         """Python fallback Ask-LLM when Unity never reports Display 4 focus.
@@ -1756,8 +1868,36 @@ class LiveMindPipeline:
         self._skill_playing_candidate = False
         self.skill_executor.clear()
 
+    def _pick_promoted_library_skill(self, rng: np.random.Generator) -> SkillProgram | None:
+        """Choose a promoted Neo4j skill to replay (prefer jump/demo teleop lessons)."""
+        if self.skill_cortex is None:
+            return None
+        try:
+            promoted = self.skill_cortex.list_skills(
+                fly_id=self.config.fly_id, status="promoted", limit=32
+            )
+        except Exception:
+            return None
+        usable = [p for p in promoted if p.steps]
+        if not usable:
+            return None
+        from flybrain.motor.skill_demo import goal_has_locomotion
+
+        moving = [p for p in usable if any(goal_has_locomotion(s.goal) for s in p.steps)]
+        pool_base = moving or usable
+        preferred = [
+            p
+            for p in pool_base
+            if p.source == "demo"
+            or "jump" in (p.tags or [])
+            or "demo" in (p.tags or [])
+            or str(p.name).startswith("demo_")
+        ]
+        pool = preferred or pool_base
+        return pool[int(rng.integers(0, len(pool)))]
+
     def _maybe_babble_skill(self, signals: dict[str, Any], affect: dict[str, Any]) -> bool:
-        """Start a babble candidate when gated; returns True if playback started."""
+        """Start babble: prefer replaying a Neo4j promoted skill, else invent a candidate."""
         if self.skill_cortex is None or not self.skill_cortex_config.enabled:
             return False
         if self.skill_executor.active:
@@ -1779,6 +1919,23 @@ class LiveMindPipeline:
         if not gate.ok:
             return False
         rng = np.random.default_rng(int(self._step) ^ hash(self.config.fly_id) & 0xFFFFFFFF)
+        replay_prob = float(
+            getattr(self.skill_cortex_config.babble, "replay_promoted_prob", 0.65) or 0.0
+        )
+        if rng.random() < replay_prob:
+            library = self._pick_promoted_library_skill(rng)
+            if library is not None:
+                self._last_babble_step = int(self._step)
+                self._start_skill_playback(library, candidate=False)
+                if self.config.console_log:
+                    print(
+                        f"skill_library_replay step={self._step} id={library.skill_id} "
+                        f"name={library.name} source={library.source} "
+                        f"tags={','.join(library.tags)} steps={len(library.steps)}",
+                        flush=True,
+                    )
+                return True
+
         name, steps, tags = sample_babble_program(rng, config=self.skill_cortex_config.babble)
         place_id = getattr(self._last_place_node, "id", None)
         program = build_candidate_skill(
@@ -3255,9 +3412,7 @@ class LiveMindPipeline:
         if not path.exists():
             return None
         state = torch.load(path, map_location="cpu", weights_only=True)
-        model.load_state_dict(
-            state["model"] if isinstance(state, dict) and "model" in state else state
-        )
+        model.load_compatible_state_dict(state)
         model.eval()
         self._wm_trained = True
         return model
@@ -3768,6 +3923,15 @@ class LiveMindPipeline:
     ) -> tuple[np.ndarray, dict[str, Any]]:
         self._poll_skill_promote_ui()
         self._poll_phrase_grounding()
+        if self._demo_recording_active():
+            info: dict[str, Any] = {
+                "skill_demo_recording": True,
+                "motor_goal": self._idle_goal().tolist(),
+            }
+            action = self._idle_goal()
+            self._pending_action = action.copy()
+            self._last_mind_info = dict(info)
+            return action, info
         if self._interrupt_pending and self._interrupt_remaining > 0:
             if self._poll_father_advocate() or self._father_waiting:
                 info: dict[str, Any] = {
@@ -4164,6 +4328,14 @@ class LiveMindPipeline:
         still push ``idle`` onto the same mind→motor bus.
         """
         self._poll_skill_promote_ui()
+        if self._demo_recording_active():
+            info = dict(self._last_mind_info)
+            info["mind_tick"] = False
+            info["skill_demo_recording"] = True
+            action = self._idle_goal()
+            info["motor_goal"] = action.tolist()
+            self._pending_action = action.copy()
+            return action, info
         info = dict(self._last_mind_info)
         info["mind_tick"] = False
         left_eye = getattr(self.env, "left_eye", None)
@@ -4212,11 +4384,7 @@ class LiveMindPipeline:
             return action, info
 
         if self.motor is None:
-            action = (
-                self._pending_action
-                if self._pending_action is not None
-                else np.asarray([0.0, 0.0, 0.5, 0.5, 0.0], dtype=np.float32)
-            )
+            action = self._pending_action if self._pending_action is not None else self._idle_goal()
             info["architecture"] = "A"
             self._observe_physical_into(info, position, action)
             self._pending_action = action.copy()

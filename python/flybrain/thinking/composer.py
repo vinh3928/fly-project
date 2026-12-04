@@ -178,7 +178,8 @@ def compose_thought(
             )
         frequency = float(np.clip(frequency + 0.15 * curiosity_drive, 0.0, 1.0))
 
-    action = np.asarray([forward, turn, height, frequency, proboscis], dtype=np.float32)
+    jump = 0.0
+    action = np.asarray([forward, turn, height, frequency, proboscis, jump], dtype=np.float32)
     assert action.shape[0] == HIGH_LEVEL_ACTION_DIM
 
     refined = (
