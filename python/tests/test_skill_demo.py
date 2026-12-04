@@ -250,6 +250,26 @@ def test_l1_goal_prefers_jump_step() -> None:
     prog = build_demo_skill(fly_id="fly_j", steps=steps)
     g = prog.l1_goal()
     assert float(g[5]) >= 0.5
+    assert prog.name.startswith("demo_fly_")
+    assert "flight" in prog.tags and "jump" in prog.tags
+
+
+def test_flight_lesson_keeps_hover_plateau() -> None:
+    goals = [
+        [0.0, 0.0, 0.55, 0.45, 0.0, 0.0],
+        [0.0, 0.0, 0.55, 0.45, 0.0, 0.0],
+        [0.0, 0.0, 0.7, 0.5, 0.0, 1.0],
+        [0.0, 0.0, 0.65, 0.9, 0.0, 0.0],
+        [0.0, 0.0, 0.65, 0.9, 0.0, 0.0],
+        [0.0, 0.0, 0.65, 0.9, 0.0, 0.0],
+    ]
+    steps = distill_trajectory_to_steps(goals, min_samples=4, min_hold_steps=1)
+    assert any(goal_has_locomotion(s.goal) for s in steps)
+    # Hover (high frequency, no forward) must survive idle trim.
+    assert any(float(np.asarray(s.goal).reshape(-1)[3]) >= 0.7 for s in steps)
+    prog = build_demo_skill(fly_id="fly_f", steps=steps)
+    assert prog.name.startswith("demo_fly_")
+    assert "flight" in prog.tags
 
 
 def test_score_candidate_boosts_demo_jump() -> None:
@@ -324,8 +344,11 @@ def test_babble_replays_promoted_neo4j_jump() -> None:
             min_hold_steps=1,
         )
         demo = build_demo_skill(fly_id="fly_replay", steps=steps)
+        assert demo.name.startswith("demo_fly_")
         stored = pipe.skill_cortex.upsert_skill(demo)
-        promoted = pipe.skill_cortex.promote_skill(stored.skill_id, tags=["demo", "auto", "jump"])
+        promoted = pipe.skill_cortex.promote_skill(
+            stored.skill_id, tags=["demo", "auto", "jump", "flight"]
+        )
         assert promoted is not None
         pipe._refresh_skill_candidates()
         names = [n for n, _ in pipe.thinking.extra_action_candidates]
@@ -344,5 +367,67 @@ def test_babble_replays_promoted_neo4j_jump() -> None:
         assert pipe.skill_executor.program is not None
         assert pipe.skill_executor.program.name == promoted.name
         assert pipe.skill_executor.program.status == "promoted"
+        assert "flight" in (pipe.skill_executor.program.tags or [])
+    finally:
+        pipe.close()
+
+
+def test_babble_prefers_flight_lesson_over_walk_demo() -> None:
+    ch = SkillPromoteChannel()
+
+    class _Env(FakeFlyEnv):
+        @property
+        def skill_promote_channel(self):
+            return ch
+
+    cfg = LiveMindConfig(
+        backend="in_memory",
+        llm_mock=True,
+        console_log=False,
+        async_mind=False,
+        mind_interval=4,
+        enable_motor_layer=True,
+        fly_id="fly_prefer_fly",
+        stimulus_interrupt=StimulusInterruptConfig(enabled=False),
+        father_advocate=FatherAdvocateConfig(enabled=False),
+        place_graph=PlaceGraphConfig(enabled=False, backend="in_memory"),
+        skill_cortex=SkillCortexConfig(
+            enabled=True,
+            backend="in_memory",
+            babble=SkillBabbleConfig(
+                enabled=True,
+                min_novelty=0.0,
+                max_survival_risk=1.0,
+                max_hunger=1.0,
+                cooldown_steps=0,
+                replay_promoted_prob=1.0,
+            ),
+            demo=SkillDemoConfig(enabled=False),
+        ),
+    )
+    pipe = LiveMindPipeline(_Env(FakeFlyConfig(seed=4)), config=cfg)
+    try:
+        walk = build_demo_skill(
+            fly_id="fly_prefer_fly",
+            steps=[
+                SkillStep(goal=[0.8, 0.0, 0.5, 0.8, 0.0, 0.0], duration_steps=4),
+                SkillStep(goal=[0.6, 0.2, 0.5, 0.8, 0.0, 0.0], duration_steps=4),
+            ],
+        )
+        fly = build_demo_skill(
+            fly_id="fly_prefer_fly",
+            steps=[
+                SkillStep(goal=[0.0, 0.0, 0.7, 0.5, 0.0, 1.0], duration_steps=2),
+                SkillStep(goal=[0.0, 0.0, 0.65, 0.9, 0.0, 0.0], duration_steps=6),
+            ],
+        )
+        assert fly.name.startswith("demo_fly_")
+        for prog in (walk, fly):
+            stored = pipe.skill_cortex.upsert_skill(prog)
+            pipe.skill_cortex.promote_skill(stored.skill_id, tags=list(stored.tags) + ["auto"])
+
+        picked = pipe._pick_promoted_library_skill(np.random.default_rng(0))
+        assert picked is not None
+        assert picked.name.startswith("demo_fly_") or "flight" in (picked.tags or [])
     finally:
         pipe.close()

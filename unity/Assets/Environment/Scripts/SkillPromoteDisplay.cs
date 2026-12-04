@@ -12,11 +12,12 @@ namespace FlySimulation.Environment
 {
     /// <summary>
     /// Display 4: fly-centered review cam + promote queue panel
-    /// (Accept / Test / Ask LLM / Refuse). World freezes only while the user is
-    /// viewing Display 4 for HITL categorization. Away from Display 4, the sim
-    /// keeps running and Ask LLM auto-fires immediately with no motion interrupt.
-    /// Manual Ask LLM thaws <c>timeScale</c> (SideChannels need FixedUpdate) while
-    /// keeping the fly locked until Python SHOWs/HIDEs again.
+    /// (Accept / Test / Ask LLM / Refuse / Record demo). World freezes only while
+    /// the user is viewing Display 4 for HITL categorization. Away from Display 4,
+    /// the sim keeps running and Ask LLM auto-fires immediately with no motion
+    /// interrupt. Manual Ask LLM thaws <c>timeScale</c> (SideChannels need
+    /// FixedUpdate) while keeping the fly locked until Python SHOWs/HIDEs again.
+    /// Record demo: Father teleop (WASD/arrows + Space) → Python auto-promotes.
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Camera))]
@@ -25,15 +26,39 @@ namespace FlySimulation.Environment
         public const string ObjectName = "SkillPromoteDisplay";
         public const int TargetDisplayIndex = 3; // Unity Display 4
         public const KeyCode TestKey = KeyCode.T;
+        public const KeyCode DemoRecordKey = KeyCode.R;
+        public const KeyCode DemoJumpKey = KeyCode.J;
+        /// <summary>Wingbeat / lift while teaching flight (hold).</summary>
+        public const KeyCode DemoFlapKey = KeyCode.LeftShift;
+        /// <summary>Climb while teaching flight (R is Record — use E).</summary>
+        public const KeyCode DemoClimbKey = KeyCode.E;
+        /// <summary>Descend while teaching flight.</summary>
+        public const KeyCode DemoDescendKey = KeyCode.Q;
+        public const int DemoGoalDim = 6;
+
+        /// <summary>Always-on Display 4 key legend (teleop + HITL).</summary>
+        public const string CommandLegendText =
+            "Commands\n" +
+            "R          Record / Stop demo\n" +
+            "T          Test motors\n" +
+            "WASD/arrows  Steer\n" +
+            "C / Ctrl   Crouch\n" +
+            "J          Takeoff (~1 cm)\n" +
+            "Shift      Flap / hover\n" +
+            "E / Q      Climb / descend\n" +
+            "Space      Proboscis\n" +
+            "Scroll     Climb adjust";
 
         [SerializeField] private Transform target;
-        // Portrait framing: sit behind/above and look at body center.
+        // Portrait framing locked in the fly's local frame (not animated mesh bounds).
         [SerializeField] private Vector3 localOffset = new Vector3(0f, 0.035f, -0.14f);
         [SerializeField] private Vector3 lookAtOffset = new Vector3(0f, 0.012f, 0f);
         [SerializeField] private float fieldOfView = 40f;
         [SerializeField] private float positionLerp = 22f;
         [SerializeField] private bool activateDisplay4 = true;
         [SerializeField] private float motorTestSeconds = 2.5f;
+        [Tooltip("Max teleop samples buffered for one demo (~20s at 20 Hz).")]
+        [SerializeField] private int demoMaxSamples = 400;
         [Tooltip("Seconds away from Display 4 before auto Ask LLM. 0 = immediate.")]
         [SerializeField] private float autoJudgeAwaySeconds = 0f;
         [SerializeField] private Color panelColor = new Color(0.07f, 0.09f, 0.12f, 0.94f);
@@ -44,6 +69,8 @@ namespace FlySimulation.Environment
         private Canvas _canvas;
         private GameObject _hudRoot;
         private Text _hudText;
+        private GameObject _legendRoot;
+        private Text _legendText;
         private GameObject _panelRoot;
         private Text _title;
         private Text _meta;
@@ -53,6 +80,8 @@ namespace FlySimulation.Environment
         private Button _askLlm;
         private Button _refuse;
         private Button _test;
+        private Button _recordDemo;
+        private Button _stopDemo;
         private bool _visible;
         private bool _displayActivated;
         private bool _reviewFrozen;
@@ -67,6 +96,21 @@ namespace FlySimulation.Environment
         private float _motorTestRemaining;
         private FlyMotorController _motors;
         private bool _hadTarget;
+        private bool _demoRecording;
+        private readonly System.Collections.Generic.List<float> _demoSamples =
+            new System.Collections.Generic.List<float>(2048);
+        private int _demoRequestId;
+        private string _lastDemoAckName = "";
+        private float _demoPlaybackGrace;
+        /// <summary>Sticky climb height while recording a fly lesson (E/Q / scroll).</summary>
+        private float _demoTeachHeight = 0.55f;
+        // Sampled in Update (Input is per-frame); applied in FixedUpdate.
+        private float _teleopForward;
+        private float _teleopTurn;
+        private float _teleopHeight = 0.55f;
+        private float _teleopFrequency = 0.45f;
+        private float _teleopProboscis;
+        private bool _teleopJumpPulse;
 
 #if UNITY_MLAGENTS
         private SkillPromoteDebugChannel _channel;
@@ -74,9 +118,13 @@ namespace FlySimulation.Environment
 
         public bool IsVisible => _visible;
         public bool IsAwaitingLlmJudge => _awaitingLlmJudge;
+        public bool IsDemoRecording => _demoRecording;
+        public int DemoSampleCount => _demoSamples.Count / DemoGoalDim;
         public string TitleText => _title != null ? _title.text : "";
         public string MetaText => _meta != null ? _meta.text : "";
         public string NameFieldText => _nameInput != null ? _nameInput.text : "";
+        public string LastDemoAckName => _lastDemoAckName;
+        public string LegendText => _legendText != null ? _legendText.text : "";
         public Camera Camera => _camera != null ? _camera : (_camera = GetComponent<Camera>());
 
         /// <summary>
@@ -145,6 +193,7 @@ namespace FlySimulation.Environment
             {
                 _channel.ShowReceived += OnShow;
                 _channel.HideReceived += OnHide;
+                _channel.DemoAckReceived += OnDemoAck;
                 if (_channel.IsVisible)
                 {
                     OnShow();
@@ -155,11 +204,16 @@ namespace FlySimulation.Environment
 
         private void OnDisable()
         {
+            if (_demoRecording)
+            {
+                StopDemoRecording(sendSamples: false);
+            }
 #if UNITY_MLAGENTS
             if (_channel != null)
             {
                 _channel.ShowReceived -= OnShow;
                 _channel.HideReceived -= OnHide;
+                _channel.DemoAckReceived -= OnDemoAck;
                 _channel = null;
             }
 #endif
@@ -167,14 +221,49 @@ namespace FlySimulation.Environment
 
         private void Update()
         {
-            if (Input.GetKeyDown(TestKey))
+            if (!_demoRecording && Input.GetKeyDown(TestKey))
             {
                 RunMotorTest();
+            }
+
+            if (Input.GetKeyDown(DemoRecordKey))
+            {
+                if (_demoRecording)
+                {
+                    StopDemoRecording(sendSamples: true);
+                }
+                else
+                {
+                    StartDemoRecording();
+                }
+            }
+
+            if (_demoPlaybackGrace > 0f)
+            {
+                _demoPlaybackGrace = Mathf.Max(0f, _demoPlaybackGrace - Time.unscaledDeltaTime);
+            }
+
+            if (_demoRecording)
+            {
+                // Input must be read in Update — FixedUpdate misses held/edge keys
+                // (and UI focus can zero GetAxisRaw). Cache here, apply in FixedUpdate.
+                SampleDemoTeleopInput();
             }
 
             TickMotorTest(Time.unscaledDeltaTime);
             TickAwayAutoJudge(Time.unscaledDeltaTime);
             RefreshHud();
+            RefreshDemoButtons();
+        }
+
+        private void FixedUpdate()
+        {
+            if (!_demoRecording)
+            {
+                return;
+            }
+
+            ApplyDemoTeleop();
         }
 
         /// <summary>
@@ -205,7 +294,9 @@ namespace FlySimulation.Environment
             {
                 _awaySeconds = 0f;
                 // User arrived on Display 4 — freeze for HITL review if not already.
-                if (!_reviewFrozen && _motorTestRemaining <= 0f)
+                // Skip while demo auto-playback grace is active (Python needs to drive jump).
+                if (!_reviewFrozen && _motorTestRemaining <= 0f && _demoPlaybackGrace <= 0f
+                    && !_demoRecording)
                 {
                     SetReviewFrozen(true);
                 }
@@ -264,22 +355,10 @@ namespace FlySimulation.Environment
                 }
             }
 
-            // HITL freeze / locked judge: centered portrait. Away auto-judge: keep following.
-            if ((_reviewFrozen || (_awaitingLlmJudge && _lockMotionForJudge))
-                && _motorTestRemaining <= 0f)
-            {
-                SnapToTarget();
-                _hadTarget = true;
-                return;
-            }
-
-            if (!_hadTarget)
-            {
-                SnapToTarget();
-                _hadTarget = true;
-            }
-
-            Follow(Time.unscaledDeltaTime);
+            // Hard-snap every frame to the body local frame so gait/jump/mesh
+            // bounds cannot drag the portrait down or off-center.
+            SnapToTarget();
+            _hadTarget = true;
         }
 
         private void OnDestroy()
@@ -476,6 +555,11 @@ namespace FlySimulation.Environment
         /// <summary>EditMode / UI: start a short local motor bout (also KeyCode.T).</summary>
         public void RunMotorTest()
         {
+            if (_demoRecording)
+            {
+                return;
+            }
+
             if (!FlyProfileMenu.IsSessionReady)
             {
                 if (_hudText != null)
@@ -506,6 +590,275 @@ namespace FlySimulation.Environment
             if (_visible)
             {
                 SendReply(SkillPromoteSource.Test, "");
+            }
+        }
+
+        /// <summary>Father teleop: Record → WASD/arrows + Space → Stop → Python auto-promote.</summary>
+        public void StartDemoRecording()
+        {
+            if (_demoRecording)
+            {
+                return;
+            }
+
+            if (!FlyProfileMenu.IsSessionReady)
+            {
+                if (_hudText != null)
+                {
+                    _hudText.text = "Choose a fly first — then Record demo (R)";
+                }
+
+                return;
+            }
+
+            ResolveMotors();
+            if (_motors == null)
+            {
+                if (_hudText != null)
+                {
+                    _hudText.text = "No FlyMotorController — cannot record demo";
+                }
+
+                return;
+            }
+
+            _motorTestRemaining = 0f;
+            _demoSamples.Clear();
+            _demoRecording = true;
+            _demoTeachHeight = 0.55f;
+            _demoRequestId = _pendingRequestId > 0
+                ? _pendingRequestId
+                : Mathf.Max(1, (int)(Time.realtimeSinceStartup * 1000f) & 0x7fffffff);
+            SetReviewFrozen(false);
+            SuspendPythonActions(true);
+            if (_hudText != null)
+            {
+                _hudText.text = "Recording fly lesson — see Commands legend";
+            }
+#if UNITY_MLAGENTS
+            EnsureChannel();
+            if (_channel != null)
+            {
+                _channel.SendDemoStart(_demoRequestId);
+            }
+#endif
+        }
+
+        /// <summary>Stop teleop and optionally send buffered 5-d samples to Python.</summary>
+        public void StopDemoRecording(bool sendSamples = true)
+        {
+            if (!_demoRecording)
+            {
+                return;
+            }
+
+            _demoRecording = false;
+            if (_motors != null)
+            {
+                _motors.SetHighLevelCommands(0f, 0f, 0.5f, 0.5f);
+                _motors.SetProboscisExtension(0f);
+                _motors.SetJump(0f);
+            }
+
+#if UNITY_MLAGENTS
+            if (sendSamples)
+            {
+                EnsureChannel();
+                if (_channel != null)
+                {
+                    _channel.SendDemoStop(_demoRequestId, _demoSamples);
+                }
+            }
+#else
+            _ = sendSamples;
+#endif
+            _demoSamples.Clear();
+            // Always hand motors back to Python so demo auto-playback can drive
+            // the body (including jump). Keep the promote panel visible if open,
+            // but do not re-freeze / suspend — playback needs FixedUpdate + actions.
+            _demoPlaybackGrace = 4f;
+            SetReviewFrozen(false);
+            SuspendPythonActions(false);
+
+            RefreshDemoButtons();
+        }
+
+        /// <summary>
+        /// WASD / arrows first (reliable with UI focus); Input axes only as stick fallback.
+        /// </summary>
+        public static void ReadTeleopSteer(out float forward, out float turn)
+        {
+            forward = 0f;
+            turn = 0f;
+            if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow))
+            {
+                forward += 1f;
+            }
+
+            if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow))
+            {
+                forward -= 1f;
+            }
+
+            if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow))
+            {
+                turn += 1f;
+            }
+
+            if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow))
+            {
+                turn -= 1f;
+            }
+
+            if (Mathf.Approximately(forward, 0f) && Mathf.Approximately(turn, 0f))
+            {
+                forward = Input.GetAxisRaw("Vertical");
+                turn = Input.GetAxisRaw("Horizontal");
+            }
+
+            forward = Mathf.Clamp(forward, -1f, 1f);
+            turn = Mathf.Clamp(turn, -1f, 1f);
+        }
+
+        private void SampleDemoTeleopInput()
+        {
+            ResolveMotors();
+            if (_motors == null)
+            {
+                return;
+            }
+
+            // Name field steals letters (W/A/S/D) while focused — blur during Record.
+            if (EventSystem.current != null && _nameInput != null && _nameInput.isFocused)
+            {
+                EventSystem.current.SetSelectedGameObject(null);
+            }
+
+            ReadTeleopSteer(out float forward, out float turn);
+            bool crouch = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C);
+            bool flap = Input.GetKey(DemoFlapKey);
+            bool airborne = _motors.IsAirborne;
+
+            // E/Q or mouse wheel adjust sticky teach height (R is Record — do not reuse).
+            float scroll = Input.mouseScrollDelta.y;
+            float dt = Time.unscaledDeltaTime;
+            if (Input.GetKey(DemoClimbKey) || scroll > 0.01f)
+            {
+                _demoTeachHeight = Mathf.Clamp01(_demoTeachHeight + 0.35f * dt
+                    + Mathf.Max(0f, scroll) * 0.05f);
+            }
+            else if (Input.GetKey(DemoDescendKey) || scroll < -0.01f)
+            {
+                _demoTeachHeight = Mathf.Clamp01(_demoTeachHeight - 0.35f * dt
+                    + Mathf.Min(0f, scroll) * 0.05f);
+            }
+
+            float height;
+            if (crouch && !airborne && !flap)
+            {
+                height = 0.22f;
+            }
+            else if (flap)
+            {
+                height = Mathf.Clamp(_demoTeachHeight, 0.2f, 1f);
+            }
+            else if (airborne)
+            {
+                height = 0.5f;
+            }
+            else
+            {
+                height = 0.55f;
+            }
+
+            float frequency;
+            if (flap)
+            {
+                frequency = 0.9f;
+            }
+            else if (!airborne && (Mathf.Abs(forward) > 0.05f || Mathf.Abs(turn) > 0.05f))
+            {
+                frequency = 0.85f;
+            }
+            else
+            {
+                frequency = 0.45f;
+            }
+
+            _teleopForward = forward;
+            _teleopTurn = turn;
+            _teleopHeight = height;
+            _teleopFrequency = frequency;
+            _teleopProboscis = Input.GetKey(KeyCode.Space) ? 1f : 0f;
+            // Edge must be latched in Update — FixedUpdate often misses GetKeyDown.
+            if (Input.GetKeyDown(DemoJumpKey))
+            {
+                _teleopJumpPulse = true;
+            }
+        }
+
+        private void ApplyDemoTeleop()
+        {
+            ResolveMotors();
+            if (_motors == null)
+            {
+                StopDemoRecording(sendSamples: false);
+                return;
+            }
+
+            float forward = _teleopForward;
+            float turn = _teleopTurn;
+            float height = _teleopHeight;
+            float frequency = _teleopFrequency;
+            float proboscis = _teleopProboscis;
+            float jump = _teleopJumpPulse ? 1f : 0f;
+            _teleopJumpPulse = false;
+
+            _motors.SetHighLevelCommands(forward, turn, height, frequency);
+            _motors.SetProboscisExtension(proboscis);
+            _motors.SetJump(jump);
+
+            int maxSamples = Mathf.Max(8, demoMaxSamples);
+            if (_demoSamples.Count / DemoGoalDim >= maxSamples)
+            {
+                StopDemoRecording(sendSamples: true);
+                return;
+            }
+
+            _demoSamples.Add(forward);
+            _demoSamples.Add(turn);
+            _demoSamples.Add(height);
+            _demoSamples.Add(frequency);
+            _demoSamples.Add(proboscis);
+            _demoSamples.Add(jump);
+        }
+
+        private void OnDemoAck()
+        {
+#if UNITY_MLAGENTS
+            if (_channel == null)
+            {
+                return;
+            }
+
+            _lastDemoAckName = _channel.LastDemoAckName ?? "";
+            if (_hudText != null && _channel.LastDemoAckOk && !string.IsNullOrEmpty(_lastDemoAckName))
+            {
+                _hudText.text = $"Demo promoted → {_lastDemoAckName}";
+            }
+#endif
+        }
+
+        private void RefreshDemoButtons()
+        {
+            if (_recordDemo != null)
+            {
+                _recordDemo.interactable = !_demoRecording;
+            }
+
+            if (_stopDemo != null)
+            {
+                _stopDemo.interactable = _demoRecording;
             }
         }
 
@@ -547,7 +900,7 @@ namespace FlySimulation.Environment
 
                 Time.timeScale = _savedTimeScale > 0f ? _savedTimeScale : 1f;
                 SetBodiesKinematic(false);
-                if (_motorTestRemaining <= 0f)
+                if (_motorTestRemaining <= 0f && !_demoRecording)
                 {
                     SuspendPythonActions(false);
                 }
@@ -771,7 +1124,12 @@ namespace FlySimulation.Environment
             string track = target != null
                 ? $"fly centered · {target.name}"
                 : "no fly target — waiting…";
-            string freeze = _reviewFrozen && _motorTestRemaining <= 0f ? " · FROZEN" : "";
+            string freeze = _reviewFrozen && _motorTestRemaining <= 0f && !_demoRecording
+                ? " · FROZEN"
+                : "";
+            string demo = _demoRecording
+                ? $" · RECORDING demo n={DemoSampleCount}"
+                : "";
             string judge = _awaitingLlmJudge
                 ? (_lockMotionForJudge ? " · LLM JUDGING" : " · AUTO LLM")
                 : "";
@@ -782,12 +1140,20 @@ namespace FlySimulation.Environment
                 : "";
             string test = _motorTestRemaining > 0f
                 ? $" · TEST {_motorTestRemaining:0.0}s"
-                : " · T = test motors";
-            _hudText.text = $"Display 4 · {track}{freeze}{judge}{away}{test}";
+                : "";
+            string ack = !_demoRecording && !string.IsNullOrEmpty(_lastDemoAckName)
+                ? $" · last demo={_lastDemoAckName}"
+                : "";
+            _hudText.text = $"Display 4 · {track}{freeze}{demo}{judge}{away}{test}{ack}";
+            if (_legendText != null && string.IsNullOrEmpty(_legendText.text))
+            {
+                _legendText.text = CommandLegendText;
+            }
         }
 
         private void ResolveTarget()
         {
+            // Unity "fake null" for destroyed refs still fails == null in some paths.
             if (target != null)
             {
                 return;
@@ -842,52 +1208,73 @@ namespace FlySimulation.Environment
             transform.rotation = Quaternion.Slerp(transform.rotation, DesiredRotation(), t);
         }
 
-        private Vector3 FlyCenter()
+        private Transform FramingRoot()
         {
             if (target == null)
+            {
+                return null;
+            }
+
+            // Prefer the physics root so jump/locomotion Y is the body, not a leg mesh.
+            var body = target.GetComponentInParent<FlyBodyController>()
+                ?? target.GetComponent<FlyBodyController>()
+                ?? target.GetComponentInChildren<FlyBodyController>();
+            if (body != null && body.RootBody != null)
+            {
+                return body.RootBody.transform;
+            }
+
+            return target;
+        }
+
+        private Vector3 FlyCenter()
+        {
+            Transform root = FramingRoot();
+            if (root == null)
             {
                 return Vector3.zero;
             }
 
-            // Prefer mesh/collider bounds so the body sits in the screen center.
-            var renderers = target.GetComponentsInChildren<Renderer>();
-            if (renderers != null && renderers.Length > 0)
-            {
-                Bounds bounds = renderers[0].bounds;
-                for (int i = 1; i < renderers.Length; i++)
-                {
-                    if (renderers[i] != null)
-                    {
-                        bounds.Encapsulate(renderers[i].bounds);
-                    }
-                }
+            // Fixed local look-at on the body — never use animated mesh bounds
+            // (legs/gait pull the portrait down off center).
+            return root.TransformPoint(lookAtOffset);
+        }
 
-                return bounds.center;
+        /// <summary>EditMode helper: stable body-frame center (ignores path LineRenderers).</summary>
+        public static bool TryBodyMeshCenter(Transform root, out Vector3 center)
+        {
+            center = default;
+            if (root == null)
+            {
+                return false;
             }
 
-            return target.TransformPoint(lookAtOffset);
+            // Kept for tests / callers; framing itself uses FramingRoot + lookAtOffset.
+            center = root.TransformPoint(new Vector3(0f, 0.012f, 0f));
+            return true;
         }
 
         private Vector3 DesiredPosition()
         {
-            Vector3 center = FlyCenter();
-            // World-space portrait: behind the fly's facing, slightly elevated.
-            Vector3 back = -target.forward;
-            back.y = 0f;
-            if (back.sqrMagnitude < 1e-6f)
+            Transform root = FramingRoot();
+            if (root == null)
             {
-                back = Vector3.back;
+                return transform.position;
             }
 
-            back.Normalize();
-            float distance = Mathf.Abs(localOffset.z);
-            if (distance < 0.05f)
+            // Same pattern as FlyFollowCamera: locked local offset in body space.
+            Vector3 offset = localOffset;
+            if (Mathf.Abs(offset.z) < 0.05f)
             {
-                distance = 0.14f;
+                offset.z = -0.14f;
             }
 
-            float height = Mathf.Max(0.02f, localOffset.y);
-            return center + back * distance + Vector3.up * height;
+            if (offset.y < 0.02f)
+            {
+                offset.y = 0.035f;
+            }
+
+            return root.TransformPoint(offset);
         }
 
         private Quaternion DesiredRotation()
@@ -896,7 +1283,8 @@ namespace FlySimulation.Environment
             Vector3 forward = lookAt - transform.position;
             if (forward.sqrMagnitude < 1e-8f)
             {
-                forward = target != null ? target.forward : Vector3.forward;
+                Transform root = FramingRoot();
+                forward = root != null ? root.forward : Vector3.forward;
             }
 
             return Quaternion.LookRotation(forward.normalized, Vector3.up);
@@ -916,7 +1304,7 @@ namespace FlySimulation.Environment
 
         private void EnsureUi()
         {
-            if (_canvas != null && _panelRoot != null && _hudRoot != null)
+            if (_canvas != null && _panelRoot != null && _hudRoot != null && _legendRoot != null)
             {
                 _canvas.targetDisplay = TargetDisplayIndex;
                 return;
@@ -948,8 +1336,38 @@ namespace FlySimulation.Environment
             hudTextRt.anchorMin = Vector2.zero;
             hudTextRt.anchorMax = Vector2.one;
             hudTextRt.offsetMin = new Vector2(12f, 0f);
-            hudTextRt.offsetMax = new Vector2(-12f, 0f);
-            _hudText.text = "Display 4 · fly centered · T = test motors";
+            hudTextRt.offsetMax = new Vector2(-220f, 0f);
+            _hudText.text = "Display 4 · fly centered";
+
+            _recordDemo = CreateButton(
+                _hudRoot.transform, "RecordDemo", "Record (R)", new Vector2(0.72f, 0.15f), new Vector2(0.86f, 0.85f));
+            _recordDemo.onClick.AddListener(StartDemoRecording);
+            _stopDemo = CreateButton(
+                _hudRoot.transform, "StopDemo", "Stop", new Vector2(0.87f, 0.15f), new Vector2(0.99f, 0.85f));
+            _stopDemo.onClick.AddListener(() => StopDemoRecording(sendSamples: true));
+            RefreshDemoButtons();
+
+            // Left-side command legend (always visible on Display 4).
+            _legendRoot = new GameObject("CommandLegend");
+            _legendRoot.transform.SetParent(root.transform, false);
+            var legendBg = _legendRoot.AddComponent<Image>();
+            legendBg.color = new Color(0.05f, 0.06f, 0.08f, 0.72f);
+            var legendRt = legendBg.rectTransform;
+            legendRt.anchorMin = new Vector2(0.02f, 0.42f);
+            legendRt.anchorMax = new Vector2(0.30f, 0.88f);
+            legendRt.offsetMin = Vector2.zero;
+            legendRt.offsetMax = Vector2.zero;
+            _legendText = CreateText(
+                _legendRoot.transform, "LegendText", 14, FontStyle.Normal, TextAnchor.UpperLeft);
+            _legendText.color = textColor;
+            _legendText.horizontalOverflow = HorizontalWrapMode.Wrap;
+            _legendText.verticalOverflow = VerticalWrapMode.Overflow;
+            var legendTextRt = _legendText.rectTransform;
+            legendTextRt.anchorMin = Vector2.zero;
+            legendTextRt.anchorMax = Vector2.one;
+            legendTextRt.offsetMin = new Vector2(10f, 8f);
+            legendTextRt.offsetMax = new Vector2(-10f, -8f);
+            _legendText.text = CommandLegendText;
 
             // Bottom panel; upper ~55% stays clear so the centered fly stays visible.
             _panelRoot = new GameObject("PromotePanel");
@@ -1014,18 +1432,27 @@ namespace FlySimulation.Environment
             _nameInput.placeholder = placeholder;
             _nameInput.lineType = InputField.LineType.SingleLine;
 
-            _accept = CreateButton(_panelRoot.transform, "Accept", "Accept", new Vector2(0.02f, 0.04f), new Vector2(0.24f, 0.18f));
+            _accept = CreateButton(_panelRoot.transform, "Accept", "Accept", new Vector2(0.02f, 0.04f), new Vector2(0.20f, 0.18f));
             _accept.onClick.AddListener(SubmitAccept);
 
-            _test = CreateButton(_panelRoot.transform, "Test", "Test (T)", new Vector2(0.26f, 0.04f), new Vector2(0.48f, 0.18f));
+            _test = CreateButton(_panelRoot.transform, "Test", "Test (T)", new Vector2(0.21f, 0.04f), new Vector2(0.38f, 0.18f));
             _test.onClick.AddListener(SubmitTest);
 
-            _askLlm = CreateButton(_panelRoot.transform, "AskLlm", "Ask LLM judge", new Vector2(0.50f, 0.04f), new Vector2(0.74f, 0.18f));
+            // Panel mirrors HUD Record/Stop so Father teleop is next to HITL actions.
+            var panelRecord = CreateButton(
+                _panelRoot.transform, "PanelRecord", "Record", new Vector2(0.39f, 0.04f), new Vector2(0.54f, 0.18f));
+            panelRecord.onClick.AddListener(StartDemoRecording);
+            var panelStop = CreateButton(
+                _panelRoot.transform, "PanelStop", "Stop", new Vector2(0.55f, 0.04f), new Vector2(0.68f, 0.18f));
+            panelStop.onClick.AddListener(() => StopDemoRecording(sendSamples: true));
+
+            _askLlm = CreateButton(_panelRoot.transform, "AskLlm", "Ask LLM", new Vector2(0.69f, 0.04f), new Vector2(0.84f, 0.18f));
             _askLlm.onClick.AddListener(() => SubmitAskLlm(lockMotion: true));
 
-            _refuse = CreateButton(_panelRoot.transform, "Refuse", "Refuse", new Vector2(0.76f, 0.04f), new Vector2(0.98f, 0.18f));
+            _refuse = CreateButton(_panelRoot.transform, "Refuse", "Refuse", new Vector2(0.85f, 0.04f), new Vector2(0.98f, 0.18f));
             _refuse.onClick.AddListener(SubmitRefuse);
         }
+
 
         private Text CreateText(Transform parent, string name, int size, FontStyle style, TextAnchor align)
         {

@@ -395,14 +395,19 @@ def score_candidate(
             nxt_v = float(nxt_v + 0.12)
         elif name == "stop":
             nxt_v = float(nxt_v - 0.08)
-    # Promoted Neo4j skills (teleop demo / jump): attractive when exploring safely.
+    # Promoted Neo4j skills (teleop demo / jump / flight): attractive when exploring safely.
     act = np.asarray(action, dtype=np.float32).reshape(-1)
-    is_library = str(name).startswith("demo_") or str(name).startswith("skill_")
+    name_s = str(name)
+    is_library = name_s.startswith("demo_") or name_s.startswith("skill_")
+    is_flight = name_s.startswith("demo_fly_") or "flight" in name_s
     has_jump = act.size > 5 and float(act[5]) >= 0.5
-    if not hungry and (is_library or has_jump):
+    has_flap = act.size > 3 and float(act[3]) >= 0.7
+    if not hungry and (is_library or has_jump or is_flight):
         bonus = 0.18
         if has_jump:
             bonus += 0.22
+        if is_flight or has_flap:
+            bonus += 0.16
         if calmish or visual_novelty > 0.12 or curiosity_drive > 0.05:
             bonus += 0.12
         nxt_v = float(nxt_v + bonus)

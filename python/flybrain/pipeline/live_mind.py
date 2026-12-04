@@ -1622,11 +1622,15 @@ class LiveMindPipeline:
             stored = self.skill_cortex.upsert_skill(program)
             promoted = stored
             if bool(getattr(demo_cfg, "auto_promote", True)):
+                promote_tags = ["demo", "auto"]
+                for t in stored.tags or []:
+                    if t not in promote_tags:
+                        promote_tags.append(str(t))
                 promoted = (
                     self.skill_cortex.promote_skill(
                         stored.skill_id,
                         name=stored.name,
-                        tags=["demo", "auto"],
+                        tags=promote_tags,
                     )
                     or stored
                 )
@@ -1889,11 +1893,19 @@ class LiveMindPipeline:
             p
             for p in pool_base
             if p.source == "demo"
+            or "flight" in (p.tags or [])
             or "jump" in (p.tags or [])
             or "demo" in (p.tags or [])
+            or str(p.name).startswith("demo_fly_")
             or str(p.name).startswith("demo_")
         ]
-        pool = preferred or pool_base
+        # Prefer flying lessons when available.
+        flight = [
+            p
+            for p in preferred
+            if "flight" in (p.tags or []) or str(p.name).startswith("demo_fly_")
+        ]
+        pool = flight or preferred or pool_base
         return pool[int(rng.integers(0, len(pool)))]
 
     def _maybe_babble_skill(self, signals: dict[str, Any], affect: dict[str, Any]) -> bool:

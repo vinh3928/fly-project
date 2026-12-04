@@ -72,9 +72,10 @@ namespace FlySimulation.Experiments
         [Header("Homeostasis")]
         public float InitialEnergy = 1f;
         public float InitialHydration = 1f;
-        public float MetabolismRate = 0.002f;
-        public float MovementEnergyCost = 0.01f;
-        public float WingEnergyCost = 0.05f;
+        // Energy burn disabled for open-ended play / flight teaching (tests set rates explicitly).
+        public float MetabolismRate = 0f;
+        public float MovementEnergyCost = 0f;
+        public float WingEnergyCost = 0f;
 
         [Header("Rewards")]
         public float CuriosityWeight = 0.1f;

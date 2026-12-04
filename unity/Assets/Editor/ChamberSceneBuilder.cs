@@ -799,6 +799,10 @@ namespace FlySimulation.EditorTools
             motors.Bind(body, proboscisActuator);
             motors.BindHead(headPose);
 
+            var wings = fly.GetComponent<FlyWings>() ?? fly.AddComponent<FlyWings>();
+            wings.Bind(motors);
+            wings.EnsureWings();
+
             // Speech cortex: ears + mouth (articulatory babble / env listen).
             var ears = fly.GetComponent<FlyAudioCapture>();
             if (ears == null)
@@ -872,7 +876,7 @@ namespace FlySimulation.EditorTools
                 SensorManager.ExpectedVectorSize;
             brain.FindPropertyRelative("NumStackedVectorObservations").intValue = 1;
             SerializedProperty actionSpec = brain.FindPropertyRelative("m_ActionSpec");
-            actionSpec.FindPropertyRelative("m_NumContinuousActions").intValue = 5;
+            actionSpec.FindPropertyRelative("m_NumContinuousActions").intValue = 6;
             SerializedProperty branchSizes = actionSpec.FindPropertyRelative("BranchSizes");
             if (branchSizes != null)
             {

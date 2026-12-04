@@ -251,8 +251,8 @@ motor tracks them every decision tick (heuristic tracker now; optional learned M
 ### Architecture B
 
 ```text
-Mind (every mind_interval steps) → motor_goal[5]
-Motor layer (every step)         → motor_action[5] → Unity / FakeLocomotionEnv
+Mind (every mind_interval steps) → motor_goal[6]
+Motor layer (every step)         → motor_action[6] → Unity / FakeLocomotionEnv
 ```
 
 ### Deliverables
@@ -287,11 +287,55 @@ python -m scripts.run_live_mind --fake --steps 40
 
 Full ArticulationBody ground-reaction joint control remains a follow-on spike.
 
-## Phase 10 — Simplified flight
+## Phase 10 — Simplified flight + one-shot flying lesson
+
+Same 6-d motor bus as Phase 9. While **airborne**, channels remap:
+
+| idx | Channel | Airborne meaning |
+|-----|---------|------------------|
+| 0 | forward | horizontal thrust |
+| 1 | turn | yaw |
+| 2 | height | climb (&gt;0.5) / descend (&lt;0.5) |
+| 3 | frequency | lift / wingbeat (hover when high) |
+| 4 | proboscis | mouth (unchanged) |
+| 5 | jump | takeoff when grounded; brief climb boost in air |
+
+Land when near stand height with weak flap (`frequency` low and `height` ≤ 0.55).
+Airborne burns wing energy (`FlyHomeostasis.usingWings`).
+
+### Teach a flying lesson (Display 4)
+
+1. Focus Display 4, press **R** (Record).
+2. **J** takeoff, hold **Shift** to flap (lift), **E/Q** climb/descend, **WASD** steer.
+3. **R** stop → Python distills → auto-promotes `demo_fly_*` (`source=demo`, tags `flight`/`jump`/`demo`/`teleop`/`auto`) on Bolt `7688`.
+4. Optional one-shot playback; later babble prefers replaying that Neo4j skill.
+
+Hover plateaus (high frequency, no walk) are kept — not trimmed as idle.
+
+### Deliverables
+
+- Unity: `FlyMotorController` sustained flight; teleop flap/climb keys; `usingWings` while airborne
+- Python: `flybrain.motor.flight`, `FakeLocomotionEnv` altitude/airborne; `demo_fly_*` distill/tag/replay
+- EditMode: `Phase10FlightTests`; pytest: `test_phase10_flight.py`, flight lesson tests in `test_skill_demo.py`
+
+### Exit criteria
+
+- [x] Jump takeoff → hover with high frequency → land with low lift (Unity + fake)
+- [x] Airborne forward displaces in XZ
+- [x] Teleop fly lesson auto-promotes `demo_fly_*` with `flight` tag; babble can replay it
+- [x] Docs + how-to teach flight
+
+### How to verify
+
+```bash
+cd python && pytest tests/test_phase10_flight.py tests/test_skill_demo.py -q
+./scripts/run_unity_editmode_tests.sh   # includes Phase10FlightTests
+# Live: Record on Display 4 → J + Shift flap → Stop → watch demo_fly_* on Neo4j :7688
+```
 
 ## Phase 11 — Articulated-wing flight
 
-Flight begins only after walking, sensing, recording, and learning are stable.
+Articulated wing mesh/joints. Simplified flight (Phase 10) must be stable first.
 
 ## Phase 0–8 deterministic benchmark (fake envs)
 

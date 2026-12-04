@@ -219,16 +219,19 @@ class SkillProgram:
         return np.asarray(self.steps[0].goal, dtype=np.float32).copy()
 
     def l1_goal(self) -> np.ndarray:
-        """Representative goal for L1 scoring — prefer a step that jumps."""
+        """Representative goal for L1 scoring — prefer jump, else high-frequency flight."""
         if not self.steps:
             return self.first_goal
         best = self.first_goal
-        best_jump = -1.0
+        best_score = -1.0
         for step in self.steps:
             g = np.asarray(step.goal, dtype=np.float32).reshape(-1)
             jump = float(g[5]) if g.size > 5 else 0.0
-            if jump > best_jump:
-                best_jump = jump
+            freq = float(g[3]) if g.size > 3 else 0.0
+            # Jump outranks flap; otherwise prefer the strongest wingbeat.
+            score = jump * 10.0 + freq
+            if score > best_score:
+                best_score = score
                 best = g
         return _clip_goal(best)
 

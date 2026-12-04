@@ -43,7 +43,7 @@ namespace FlySimulation.Fly.Brain
         private float _previousEnergy;
         private bool _decisionRequested;
         private bool _actionsSuspended;
-        private readonly float[] _motorGoal = { 0f, 0f, 0.5f, 0.5f, 0f };
+        private readonly float[] _motorGoal = { 0f, 0f, 0.5f, 0.5f, 0f, 0f };
         private Vector3 _previousPosition;
         private float _previousYaw;
 
@@ -57,6 +57,7 @@ namespace FlySimulation.Fly.Brain
             {
                 motors.SetHighLevelCommands(0f, 0f, 0.5f, 0.5f);
                 motors.SetProboscisExtension(0f);
+                motors.SetJump(0f);
             }
         }
         public long SimulationStepCount =>
@@ -149,13 +150,23 @@ namespace FlySimulation.Fly.Brain
         }
 
         /// <summary>Phase 9: mind / Python sets the motor goal setpoint.</summary>
-        public void SetMotorGoal(float forward, float turn, float height, float frequency, float proboscis)
+        public void SetMotorGoal(
+            float forward,
+            float turn,
+            float height,
+            float frequency,
+            float proboscis,
+            float jump = 0f)
         {
             _motorGoal[0] = Mathf.Clamp(forward, -1f, 1f);
             _motorGoal[1] = Mathf.Clamp(turn, -1f, 1f);
             _motorGoal[2] = Mathf.Clamp01(height);
             _motorGoal[3] = Mathf.Clamp01(frequency);
             _motorGoal[4] = Mathf.Clamp01(proboscis);
+            if (_motorGoal.Length > 5)
+            {
+                _motorGoal[5] = Mathf.Clamp01(jump);
+            }
         }
 
         public float[] GetMotorGoal() => (float[])_motorGoal.Clone();
@@ -294,9 +305,16 @@ namespace FlySimulation.Fly.Brain
 
             continuous[0] = Input.GetAxis("Vertical");
             continuous[1] = Input.GetAxis("Horizontal");
-            if (continuous.Length > 2) continuous[2] = 0.5f;
+            if (continuous.Length > 2)
+            {
+                continuous[2] = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.C)
+                    ? 0.25f
+                    : 0.55f;
+            }
+
             if (continuous.Length > 3) continuous[3] = 0.5f;
             if (continuous.Length > 4) continuous[4] = Input.GetKey(KeyCode.Space) ? 1f : 0f;
+            if (continuous.Length > 5) continuous[5] = Input.GetKey(KeyCode.J) ? 1f : 0f;
         }
 #else
         private void Awake()
@@ -335,7 +353,10 @@ namespace FlySimulation.Fly.Brain
 
             if (homeostasis != null && motors != null)
             {
-                homeostasis.Tick(Time.fixedDeltaTime, motors.LastMotorEffort, usingWings: false);
+                homeostasis.Tick(
+                    Time.fixedDeltaTime,
+                    motors.LastMotorEffort,
+                    usingWings: motors.IsAirborne);
             }
 
             TryConsumeFood();
@@ -391,9 +412,11 @@ namespace FlySimulation.Fly.Brain
                 float height = continuousActions.Length > 2 ? continuousActions[2] : 0.5f;
                 float frequency = continuousActions.Length > 3 ? continuousActions[3] : 0.5f;
                 float proboscis = continuousActions.Length > 4 ? continuousActions[4] : 0f;
+                float jump = continuousActions.Length > 5 ? continuousActions[5] : 0f;
                 motors.SetHighLevelCommands(
                     forward, LocomotionReward.MindTurnToMotorBias(turn), height, frequency);
                 motors.SetProboscisExtension(Mathf.Clamp01(proboscis));
+                motors.SetJump(Mathf.Clamp01(jump));
             }
             else
             {

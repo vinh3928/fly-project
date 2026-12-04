@@ -10,23 +10,22 @@ Do not erase the fly's memory on the Neo4j or the pgvector database; this will b
 
 ## Status
 
-**Phases 0–9 are complete** (foundation through Architecture B motor layer), plus **one-shot place lessons**, a **one-shot skill registry**, and a **speech cortex** with grounded phrases / sentence compose. Next goals: **one-shot skill acquisition from demonstration**, then Phase 10 (simplified flight).
+**Phases 0–10 are complete** (foundation through Architecture B motor layer and **simplified flight**), plus **one-shot place lessons**, a **one-shot skill registry** (babble + Father teleop demo/fly auto-promote), and a **speech cortex** with grounded phrases / sentence compose. Next goals: learned residual from demos, then Phase 11 (articulated-wing flight).
 
-| Area             | What’s in                                                                                       |
-| ---------------- | ----------------------------------------------------------------------------------------------- |
-| Simulation       | Unity 6 chamber + outside world, six-leg body, sensors, ML-Agents agent                         |
-| Locomotion       | Balance, tripod gait, root locomotion; mind goals → motor layer every tick                      |
-| Sensing / record | Vision (hex eyes), proprioception, taste, odor, pose, ear bands; synced episode logs            |
-| Mind             | Affective embeddings → pgvector STM → async thinking + devil’s advocate; visual think mock VL   |
-| Place memory     | Neo4j place graph (walls / senses / lessons) with L1/L2 cache; `route_home` when hungry         |
-| One-shot lessons | Father HITL on stimulus interrupt → `(:Place)-[:HAS_LESSON]->(:Lesson)`; reuse + motor binding  |
-| Skill registry   | Skill cortex Neo4j (`7688`): babble proposes programs; Father promotes once → reusable playback |
-| Speech           | Speech Neo4j (`7689`): hear + articulatory babble → alphabet; phrases/sentences on skill DB     |
-| Learning         | Curiosity / novelty, homeostasis, next-state world model, visual nav, food search               |
-| Viz              | Displays 1–3 mind/Father; fly overhead `speech_hear` / `speech_babble` / `ground_phrase`        |
-| Tooling          | Fake envs, Phase 0–8 deterministic benchmark, CI, standalone player build                       |
-
-Flight is deferred until walking, sensing, recording, and learning stay stable.
+| Area              | What’s in                                                                                       |
+| ----------------- | ----------------------------------------------------------------------------------------------- |
+| Simulation        | Unity 6 chamber + outside world, six-leg body, sensors, ML-Agents agent                         |
+| Locomotion        | Balance, tripod gait, root locomotion; mind goals → motor layer every tick                      |
+| Sensing / record  | Vision (hex eyes), proprioception, taste, odor, pose, ear bands; synced episode logs            |
+| Mind              | Affective embeddings → pgvector STM → async thinking + devil’s advocate; visual think mock VL   |
+| Place memory      | Neo4j place graph (walls / senses / lessons) with L1/L2 cache; `route_home` when hungry         |
+| One-shot lessons  | Father HITL on stimulus interrupt → `(:Place)-[:HAS_LESSON]->(:Lesson)`; reuse + motor binding  |
+| Skill registry    | Skill cortex Neo4j (`7688`): babble proposes programs; Father promotes once → reusable playback |
+| Speech            | Speech Neo4j (`7689`): hear + articulatory babble → alphabet; phrases/sentences on skill DB     |
+| Learning          | Curiosity / novelty, homeostasis, next-state world model, visual nav, food search               |
+| Viz               | Displays 1–4 (mind / Father / skill teleop + command legend); fly overhead speech labels        |
+| Tooling           | Fake envs, Phase 0–8 deterministic benchmark, CI, standalone player build                       |
+| Simplified flight | 6-d motor bus airborne remap; teach on Display 4 → `demo_fly_*` in skill cortex (`7688`)        |
 
 ## Performance
 
@@ -58,13 +57,13 @@ Throughput drops when thoughts block the motor path: sync mind with a live local
 
 ## Technology stack
 
-| Layer      | Tools                                                                      |
-| ---------- | -------------------------------------------------------------------------- |
-| Simulation | Unity 6, C#, Unity Physics, ML-Agents 4.x                                  |
-| Learning   | Python 3.10+, PyTorch, NumPy, Gymnasium-compatible wrappers                |
+| Layer      | Tools                                                                              |
+| ---------- | ---------------------------------------------------------------------------------- |
+| Simulation | Unity 6, C#, Unity Physics, ML-Agents 4.x                                          |
+| Learning   | Python 3.10+, PyTorch, NumPy, Gymnasium-compatible wrappers                        |
 | Memory     | PostgreSQL + pgvector (STM); Neo4j place (`7687`), skill (`7688`), speech (`7689`) |
-| Data       | Parquet, JSON/JSONL, image sequences, PyTorch checkpoints                  |
-| Tooling    | Git LFS, Docker, Unity Test Framework, Pytest, Ruff, Black, GitHub Actions |
+| Data       | Parquet, JSON/JSONL, image sequences, PyTorch checkpoints                          |
+| Tooling    | Git LFS, Docker, Unity Test Framework, Pytest, Ruff, Black, GitHub Actions         |
 
 ## Repository layout
 
@@ -161,21 +160,47 @@ Later visits to the same place+cue **reuse** the lesson without re-asking. Enabl
 
 Motor primitives live in a **separate Neo4j partition** (Bolt `7688`, compose service `neo4j-skill`) — a “skill cortex” beside the place graph on `7687`.
 
-**What exists today (one-shot skill registry + Father learning):**
+**What exists today (one-shot skill registry + Father learning + teleop demo):**
 
-1. **Babble** samples short timed 5-d goal sequences as **open combos of primitives** (forward / turn / pause / extend / crouch / …) when novelty/curiosity is high and survival load is low. Names stay anonymous (`candidate_move_*`) — no dance/touch hard labels.
+1. **Babble** samples short timed 6-d goal sequences as **open combos of primitives** (forward / turn / pause / extend / crouch / jump / …) when novelty/curiosity is high and survival load is low. Names stay anonymous (`candidate_move_*`) — no dance/touch hard labels.
 2. Candidates are written to the skill cortex as `(:Skill)-[:HAS_STEP]->(:SkillStep)` with status `candidate`.
 3. **HITL (Display 4)** or **Father** names and promotes once (Accept with a description, or “keep this move as `wiggle_probe`”) → status `promoted`, name bound, skill listed into L1 as a dynamic candidate.
-4. Later mind commits / place lessons that reference that name **play the full sequence back** via `SkillExecutor` on the Architecture-B motor bus (same 5-d gait interface).
+4. **Father teleop walk / fly lesson** on Display 4 (see below) → auto-promotes `demo_move_*` or **`demo_fly_*`**.
+5. Later mind commits / place lessons that reference that name **play the full sequence back** via `SkillExecutor` on the Architecture-B motor bus (same 6-d goal interface). Babble preferentially **replays** promoted Neo4j skills (`replay_promoted_prob`, prefer `flight` / `demo_fly_*`).
 
-So: **babble invents the body; HITL/Father invents the name** — one promote event → lasting reusable skill. Place lessons can point at a promoted skill name the same way they point at `approach` / `avoid`.
+So: **babble or teleop invents the body; HITL/Father (or auto demo) invents the name** — one promote event → lasting reusable skill. Place lessons can point at a promoted skill name the same way they point at `approach` / `avoid`.
+
+#### Teach the fly to fly (Display 4) after selection of fly on Display 1
+
+Focus the Game view on **Display 4** (command legend is on the left). Choose a fly first if the roster gate is up.
+
+1. Press **R** (or **Record**) to start teleop — Python motors suspend; you drive the body.
+2. **J** = takeoff (~1 cm hop). Hold **Shift** to flap / hover (required to stay up; J alone will not rocket).
+3. **E / Q** (or mouse wheel) = climb / descend while flapping. **WASD / arrows** = steer (airborne forward = thrust).
+4. **C / Ctrl** = crouch (grounded). **Space** = proboscis.
+5. Press **R** again (**Stop**) when the lesson is done.
+
+Python distills the 6-d buffer → auto-promotes a skill (`source=demo`):
+
+- Walk / turn only → `demo_move_*` (tags `demo` / `teleop` / `auto`)
+- Takeoff / flap → **`demo_fly_*`** (tags include `flight`, plus `jump` when taught)
+
+Optional one-shot `SkillExecutor` playback runs immediately. Later, when the fly babbles, it can **replay that Neo4j flying lesson** instead of inventing a new combo.
+
+Verify on Bolt `7688` (Neo4j Browser `7475`):
+
+```cypher
+MATCH (s:Skill)
+WHERE s.source = 'demo' OR s.name STARTS WITH 'demo_fly_' OR s.name STARTS WITH 'demo_move_'
+RETURN s.name, s.status, s.tags_json, s.fly_id
+ORDER BY s.promoted_at DESC LIMIT 20
+```
 
 **What this is not yet:**
 
-- Not **one-shot skill acquisition from demonstration** (no “watch one expert episode → fit a new motor program / residual policy”).
-- Not new Unity joints, IK, or per-skill `MotorPolicyNet` checkpoints.
-
-**Next goal:** one-shot skill acquisition from demonstration — take a single demonstrated trajectory (or Father-guided episode), distill it into a skill-cortex program (and later optionally a small learned residual), then keep the same promote/reuse path. Until then, new skill _bodies_ come from babble (generate-and-keep), while Father supplies the one-shot _registry_ decision.
+- Not a learned residual / per-skill `MotorPolicyNet` checkpoint from the demo.
+- Not self-demo (“remember that babble”).
+- Not articulated wing joints / IK (Phase 11); Phase 10 uses simplified flight + visual `FlyWings`.
 
 ### Speech cortex + grounded phrases
 
@@ -261,7 +286,7 @@ See [docs/phases.md](docs/phases.md) for exit criteria. Recommended order:
 8. Curiosity-driven exploration ✅
 9. Learned locomotion (Architecture B) ✅
    9b. One-shot place lessons (Father HITL → `HAS_LESSON` + structured motor bind) ✅
-   9c. One-shot skill registry (babble + Father promote on Neo4j `:7688`) ✅
+   9c. One-shot skill registry (babble + Father teleop demo auto-promote on Neo4j `:7688`) ✅ 10. Simplified flight + one-shot flying lesson (`demo_fly_*`) ✅
    9d. Speech cortex + grounded phrases / sentence compose (`:7689` + phrases on `:7688`) ✅
    9e. One-shot skill acquisition from demonstration (next)
 10. Flight (simplified, then articulated)
@@ -270,7 +295,7 @@ Architecture overview, async mind, stimulus interrupt, place graph, Father lesso
 
 ## First release target
 
-A walking fly with six articulated legs, eye cameras, foot contact/taste sensors, ear bands + articulatory mouth, internal state, sugar/bitter surfaces, synchronized recording, a learned walking policy, food-search / route-home behavior, place memory with one-shot Father lessons, a one-shot skill registry (babble + Father promote), speech hear/babble with grounded phrases and sentence compose, and a basic next-state world model. One-shot skill acquisition from demonstration is the next learning milestone before flight.
+A walking (and briefly flying) fly with six articulated legs, eye cameras, foot contact/taste sensors, ear bands + articulatory mouth, internal state, sugar/bitter surfaces, synchronized recording, a learned walking policy, food-search / route-home behavior, place memory with one-shot Father lessons, a one-shot skill registry (babble + Father teleop walk/fly demo auto-promote), speech hear/babble with grounded phrases and sentence compose, and a basic next-state world model. Learned residuals from demos and Phase 11 articulated-wing flight are the next milestones.
 
 context for system design here:
 

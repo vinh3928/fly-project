@@ -256,6 +256,25 @@ upserted into the skill cortex. **HITL (Display 4)** Accept/Refuse, **Ask LLM ju
 (auto accept/refuse + name), or **Father** promote. If the Game view is **not** on
 Display 4, Ask LLM runs automatically immediately (`auto_llm_away_seconds: 0`)
 without interrupting motor flow; focusing Display 4 freezes for HITL.
+
+**Father teleop one-shot:** Display 4 **Record / Stop** (key `R`) drives the body
+locally (WASD/arrows, C/Ctrl crouch, **J jump / takeoff**, **Shift flap**, **E/Q
+climb**, Space→proboscis) while Python motors idle. The 6-d bus is
+`forward, turn, height, frequency, proboscis, jump`. **Phase 10 simplified flight:**
+jump takes off; while airborne, forward=thrust, turn=yaw, height=climb/descend,
+frequency=lift/wingbeat; land when flap is weak near the ground. Visual
+`FlyWings` meshes flap on the thorax while airborne / high frequency. Homeostasis
+energy burn (metabolism / movement / wings) defaults to **0** so teaching flight
+is not gated by starvation. On Stop, Unity
+sends `DEMO_STOP` samples; `live_mind` distills plateaus into `SkillStep`s, upserts
+`demo_move_*` or **`demo_fly_*`** (when jump/flight present), **auto-promotes**
+(`tags` include `demo`/`teleop`/`auto`, plus `jump`/`flight` as taught), refreshes
+L1 candidates, and optionally plays once via `SkillExecutor`. Motor **babble**
+preferentially **replays** promoted Neo4j skills (`replay_promoted_prob`, prefer
+`flight` / `demo_fly_*` / jump). Config: `skill_cortex.demo` / `babble` in
+`python/configs/mind.yaml`. Bolt `7688`:
+`MATCH (s:Skill) WHERE s.source='demo' RETURN s.name, s.tags_json, s.status LIMIT 20`.
+
 Promoted skills join L1 as
 dynamic candidates and play back via
 `SkillExecutor` on the Architecture-B motor bus.

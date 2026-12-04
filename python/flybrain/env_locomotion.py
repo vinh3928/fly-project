@@ -1,4 +1,4 @@
-"""Fake locomotion env: goal-conditioned walking on a 2D plane (Phase 9)."""
+"""Fake locomotion env: goal-conditioned walking + Phase 10 simplified flight."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from flybrain.env import FakeFlyConfig, FakeFlyEnv
+from flybrain.motor.flight import FlightState, integrate_flight_step
 from flybrain.motor.rewards import LocomotionRewardConfig, compute_locomotion_reward
 from flybrain.phase9 import (
     BODY_OBS_DIM,
@@ -26,6 +27,7 @@ class FakeLocomotionConfig(FakeFlyConfig):
     include_goal_in_obs: bool = False
     step_scale: float = 0.04
     turn_scale: float = 0.35
+    stand_altitude: float = 0.0
 
 
 class FakeLocomotionEnv(FakeFlyEnv):
@@ -54,6 +56,7 @@ class FakeLocomotionEnv(FakeFlyEnv):
         self._prev_yaw = 0.0
         self._fell = False
         self._tracking_errors: list[float] = []
+        self._flight = FlightState(altitude=float(self.loco_config.stand_altitude))
 
     @staticmethod
     def _stand_goal() -> np.ndarray:
@@ -74,6 +77,14 @@ class FakeLocomotionEnv(FakeFlyEnv):
     def agent_position(self) -> np.ndarray:
         return self._pos.copy()
 
+    @property
+    def airborne(self) -> bool:
+        return bool(self._flight.airborne)
+
+    @property
+    def altitude(self) -> float:
+        return float(self._flight.altitude)
+
     def reset(self, *, seed: int | None = None, options: dict | None = None):
         _, info = super().reset(seed=seed, options=options)
         half = self.loco_config.arena_half_extent * 0.25
@@ -84,6 +95,7 @@ class FakeLocomotionEnv(FakeFlyEnv):
         self._prev_yaw = self._yaw
         self._fell = False
         self._tracking_errors = []
+        self._flight = FlightState(altitude=float(self.loco_config.stand_altitude))
         # Default stand goal; caller / motor layer overrides.
         self._goal = self._stand_goal()
         if options and "goal" in options:
@@ -97,24 +109,40 @@ class FakeLocomotionEnv(FakeFlyEnv):
             "forward_displacement": 0.0,
             "tracking_error": 0.0,
             "fell": False,
+            "airborne": False,
+            "altitude": float(self._flight.altitude),
         }
         return obs, info
 
     def step(self, action):
         action = np.asarray(action, dtype=np.float32)
-        forward = float(np.clip(action[0] if action.size > 0 else 0.0, -1.0, 1.0))
-        turn = float(np.clip(action[1] if action.size > 1 else 0.0, -1.0, 1.0))
+        goal_cmd = np.zeros(MOTOR_GOAL_DIM, dtype=np.float32)
+        n = min(MOTOR_GOAL_DIM, action.size)
+        goal_cmd[:n] = action[:n]
 
         self._prev_pos = self._pos.copy()
         self._prev_yaw = self._yaw
-        self._yaw += turn * self.loco_config.turn_scale
+
+        # ~50 Hz physics so a 1 cm jump impulse stays centimeter-scale.
+        self._flight, forward_scale, yaw_scale = integrate_flight_step(
+            self._flight,
+            goal=goal_cmd,
+            stand_altitude=float(self.loco_config.stand_altitude),
+            planar_speed=float(self.loco_config.step_scale),
+            dt=0.05,
+        )
+        self._yaw += yaw_scale * self.loco_config.turn_scale
         direction = np.array([np.sin(self._yaw), np.cos(self._yaw)], dtype=np.float32)
-        self._pos = self._pos + direction * (forward * self.loco_config.step_scale)
+        self._pos = self._pos + direction * (forward_scale * self.loco_config.step_scale)
         half = self.loco_config.arena_half_extent
         self._pos = np.clip(self._pos, -half, half)
 
         # Crude fall if commanded extreme mismatch while "unstable".
-        self._fell = bool(abs(forward) > 0.95 and abs(turn) > 0.95 and self._rng.random() < 0.01)
+        self._fell = bool(
+            abs(float(goal_cmd[0])) > 0.95
+            and abs(float(goal_cmd[1])) > 0.95
+            and self._rng.random() < 0.01
+        )
 
         delta = self._pos - self._prev_pos
         body_forward = np.array([np.sin(self._prev_yaw), np.cos(self._prev_yaw)], dtype=np.float32)
@@ -148,6 +176,8 @@ class FakeLocomotionEnv(FakeFlyEnv):
             "mean_tracking_error": float(np.mean(self._tracking_errors)),
             "fell": self._fell,
             "motor_action": action.copy(),
+            "airborne": bool(self._flight.airborne),
+            "altitude": float(self._flight.altitude),
         }
         return obs, float(reward), terminated, truncated, info
 

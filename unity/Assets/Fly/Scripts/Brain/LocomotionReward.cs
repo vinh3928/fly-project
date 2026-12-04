@@ -7,7 +7,7 @@ namespace FlySimulation.Fly.Brain
     /// </summary>
     public static class LocomotionReward
     {
-        public const int GoalDim = 5;
+        public const int GoalDim = 6;
 
         /// <summary>
         /// Mind/Python turn: + = right. <see cref="Motors.FlyMotorController"/> turnBias: + = +Y yaw,

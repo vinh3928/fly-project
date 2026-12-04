@@ -1,4 +1,4 @@
-"""One-shot skill from Father teleop: distill a 5-d trajectory into SkillSteps."""
+"""One-shot skill from Father teleop: distill a trajectory into SkillSteps."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from uuid import uuid4
 import numpy as np
 
 from flybrain.memory.skill_cortex import SkillContext, SkillProgram, SkillStep
+from flybrain.motor.flight import FLIGHT_FREQ_ACTIVE
 from flybrain.motor.layer import clip_goal
 from flybrain.phase9 import MOTOR_GOAL_DIM
 
@@ -16,12 +17,46 @@ _IDLE_LOCO_EPS = 0.08
 
 
 def goal_has_locomotion(goal: np.ndarray | Sequence[float], *, eps: float = _IDLE_LOCO_EPS) -> bool:
-    """True when the goal drives walk/turn/jump (not a pure standstill hold)."""
+    """True when the goal drives walk/turn/jump/flight flap (not a pure standstill)."""
     g = np.asarray(goal, dtype=np.float32).reshape(-1)
     fwd = abs(float(g[0])) if g.size > 0 else 0.0
     turn = abs(float(g[1])) if g.size > 1 else 0.0
+    freq = float(g[3]) if g.size > 3 else 0.0
     jump = float(g[5]) if g.size > 5 else 0.0
-    return fwd > float(eps) or turn > float(eps) or jump >= 0.5
+    return (
+        fwd > float(eps)
+        or turn > float(eps)
+        or jump >= 0.5
+        or freq >= float(FLIGHT_FREQ_ACTIVE) - 1e-5
+    )
+
+
+def trajectory_has_jump(goals: Sequence[np.ndarray | Sequence[float]] | list[SkillStep]) -> bool:
+    for raw in goals:
+        g = np.asarray(raw.goal if isinstance(raw, SkillStep) else raw, dtype=np.float32).reshape(
+            -1
+        )
+        if g.size > 5 and float(g[5]) >= 0.5:
+            return True
+    return False
+
+
+def trajectory_has_flight(goals: Sequence[np.ndarray | Sequence[float]] | list[SkillStep]) -> bool:
+    """Takeoff (jump) and/or sustained flap in a jump trajectory → flying lesson."""
+    samples: list[np.ndarray] = []
+    for raw in goals:
+        g = np.asarray(raw.goal if isinstance(raw, SkillStep) else raw, dtype=np.float32).reshape(
+            -1
+        )
+        samples.append(g)
+    if not samples:
+        return False
+    has_jump = any((float(g[5]) if g.size > 5 else 0.0) >= 0.5 for g in samples)
+    has_flap = any(
+        (float(g[3]) if g.size > 3 else 0.0) >= float(FLIGHT_FREQ_ACTIVE) - 1e-5 for g in samples
+    )
+    # Jump takeoff alone is a flight lesson; flap+jump is sustained flight.
+    return bool(has_jump or (has_flap and has_jump))
 
 
 def trim_leading_idle_steps(
@@ -45,11 +80,12 @@ def distill_trajectory_to_steps(
     min_hold_steps: int = 2,
     min_samples: int = 4,
 ) -> list[SkillStep]:
-    """Merge consecutive similar 5-d goals into timed SkillSteps.
+    """Merge consecutive similar goals into timed SkillSteps.
 
     Raises ``ValueError`` when the trajectory is empty/too short after clipping.
     Leading standstill plateaus (Record pressed before moving) are trimmed so
-    Neo4j replay does not hold the body still before the real motion.
+    Neo4j replay does not hold the body still before the real motion. Hover /
+    flap plateaus (high frequency) are kept.
     """
     samples: list[np.ndarray] = []
     for raw in goals:
@@ -114,15 +150,19 @@ def build_demo_skill(
     if not steps:
         raise ValueError("demo skill requires at least one step")
     sid = str(skill_id or uuid4())
-    skill_name = str(name or f"demo_move_{uuid4().hex[:8]}")
     tag_list = list(tags) if tags else ["demo", "teleop"]
-    if any(
-        np.asarray(s.goal, dtype=np.float32).reshape(-1).size > 5
-        and float(np.asarray(s.goal, dtype=np.float32).reshape(-1)[5]) >= 0.5
-        for s in steps
-    ):
-        if "jump" not in tag_list:
-            tag_list.append("jump")
+    is_flight = trajectory_has_flight(steps)
+    has_jump = trajectory_has_jump(steps)
+    if has_jump and "jump" not in tag_list:
+        tag_list.append("jump")
+    if is_flight and "flight" not in tag_list:
+        tag_list.append("flight")
+    if name is not None:
+        skill_name = str(name)
+    elif is_flight:
+        skill_name = f"demo_fly_{uuid4().hex[:8]}"
+    else:
+        skill_name = f"demo_move_{uuid4().hex[:8]}"
     return SkillProgram(
         skill_id=sid,
         name=skill_name,
@@ -132,7 +172,11 @@ def build_demo_skill(
         source="demo",
         fly_id=str(fly_id),
         score=0.85,
-        context=SkillContext(cue=str(cue or "teleop_demo"), place_id=place_id, step=int(step)),
+        context=SkillContext(
+            cue=str(cue or ("teleop_flight" if is_flight else "teleop_demo")),
+            place_id=place_id,
+            step=int(step),
+        ),
     )
 
 

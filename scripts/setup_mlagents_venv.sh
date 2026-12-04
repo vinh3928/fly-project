@@ -45,9 +45,13 @@ python -m pip install -e "$PY_DIR" --no-deps
 # Keep protobuf pinned last: other deps (e.g. tensorboard) may pull 4+/6+.
 python -m pip install 'protobuf==3.20.3'
 
+# mlagents_envs 1.1.0 StrictVersion.version breaks on some setuptools; smoke the patch.
 python - <<'PY'
+from flybrain.unity_env import UnityFlyEnv, _patch_mlagents_strictversion
 from mlagents_envs.environment import UnityEnvironment
-from flybrain.unity_env import UnityFlyEnv
+
+_patch_mlagents_strictversion()
+assert UnityEnvironment._check_communication_compatibility("1.5.0", "1.5.0", "4.0.0")
 print("mlagents_envs ready:", UnityEnvironment)
 print("UnityFlyEnv ready:", UnityFlyEnv)
 PY

@@ -20,9 +20,9 @@ namespace FlySimulation.Fly.Body
         [SerializeField] private float hunger;
         [SerializeField] private float arousal = 0.5f;
 
-        [SerializeField] private float metabolismRate = 0.002f;
-        [SerializeField] private float movementEnergyCost = 0.01f;
-        [SerializeField] private float wingEnergyCost = 0.05f;
+        [SerializeField] private float metabolismRate;
+        [SerializeField] private float movementEnergyCost;
+        [SerializeField] private float wingEnergyCost;
         [SerializeField] private float restRecoveryRate = 0.01f;
 
         public float Energy => energy;

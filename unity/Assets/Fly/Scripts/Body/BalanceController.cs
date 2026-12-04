@@ -27,6 +27,16 @@ namespace FlySimulation.Fly.Body
             set => targetHeight = Mathf.Max(0.001f, value);
         }
 
+        /// <summary>
+        /// When true (default), Y is snapped to <see cref="TargetHeight"/>.
+        /// Jump / airborne locomotion clears this until landing.
+        /// </summary>
+        public bool HardLockHeight
+        {
+            get => hardLockHeight;
+            set => hardLockHeight = value;
+        }
+
         public void Bind(Rigidbody body)
         {
             target = body;

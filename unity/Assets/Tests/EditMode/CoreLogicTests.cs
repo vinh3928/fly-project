@@ -311,6 +311,15 @@ namespace FlySimulation.Tests.EditMode
             Assert.AreEqual(12345, restored.RandomSeed);
             Assert.AreEqual("test_exp", restored.ExperimentId);
         }
+
+        [Test]
+        public void Default_EnergyCostsAreZero()
+        {
+            var config = ExperimentConfiguration.Default();
+            Assert.AreEqual(0f, config.MetabolismRate, 1e-6f);
+            Assert.AreEqual(0f, config.MovementEnergyCost, 1e-6f);
+            Assert.AreEqual(0f, config.WingEnergyCost, 1e-6f);
+        }
     }
 
     public sealed class EpisodeManagerDurationTests

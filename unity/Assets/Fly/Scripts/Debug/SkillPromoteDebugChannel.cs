@@ -1,5 +1,6 @@
 #if UNITY_MLAGENTS
 using System;
+using System.Collections.Generic;
 using Unity.MLAgents;
 using Unity.MLAgents.SideChannels;
 using UnityEngine;
@@ -7,7 +8,7 @@ using UnityEngine;
 namespace FlySimulation.Fly.DebugViz
 {
     /// <summary>
-    /// Bidirectional SideChannel for Display 4 skill-promote queue.
+    /// Bidirectional SideChannel for Display 4 skill-promote queue + Father teleop demo.
     /// Guid must match <c>SKILL_PROMOTE_CHANNEL_ID</c> in Python.
     /// </summary>
     public sealed class SkillPromoteDebugChannel : SideChannel
@@ -20,11 +21,16 @@ namespace FlySimulation.Fly.DebugViz
         public const int KindReply = 1;
         public const int KindHide = 2;
         public const int KindView = 3;
+        public const int KindDemoStart = 4;
+        public const int KindDemoStop = 5;
+        public const int KindDemoAck = 6;
 
         public const int SourceAccept = 0;
         public const int SourceAskLlm = 1;
         public const int SourceRefuse = 2;
         public const int SourceTest = 3;
+
+        public const int DemoGoalDim = 6;
 
         public static SkillPromoteDebugChannel Active { get; private set; }
 
@@ -40,8 +46,13 @@ namespace FlySimulation.Fly.DebugViz
         public string SuggestedName { get; private set; } = "";
         public bool IsVisible { get; private set; }
 
+        public bool LastDemoAckOk { get; private set; }
+        public string LastDemoAckName { get; private set; } = "";
+        public int LastDemoAckRequestId { get; private set; }
+
         public event Action ShowReceived;
         public event Action HideReceived;
+        public event Action DemoAckReceived;
 
         public SkillPromoteDebugChannel()
         {
@@ -128,6 +139,35 @@ namespace FlySimulation.Fly.DebugViz
             QueueMessageToSend(msg);
         }
 
+        public void SendDemoStart(int requestId)
+        {
+            using var msg = new OutgoingMessage();
+            msg.WriteInt32(ProtocolVersion);
+            msg.WriteInt32(KindDemoStart);
+            msg.WriteInt32(requestId);
+            QueueMessageToSend(msg);
+        }
+
+        public void SendDemoStop(int requestId, IReadOnlyList<float> samples)
+        {
+            int n = samples != null ? samples.Count / DemoGoalDim : 0;
+            using var msg = new OutgoingMessage();
+            msg.WriteInt32(ProtocolVersion);
+            msg.WriteInt32(KindDemoStop);
+            msg.WriteInt32(requestId);
+            msg.WriteInt32(Mathf.Max(0, n));
+            if (samples != null)
+            {
+                int count = n * DemoGoalDim;
+                for (int i = 0; i < count; i++)
+                {
+                    msg.WriteFloat32(samples[i]);
+                }
+            }
+
+            QueueMessageToSend(msg);
+        }
+
         protected override void OnMessageReceived(IncomingMessage msg)
         {
             int version = msg.ReadInt32();
@@ -141,6 +181,15 @@ namespace FlySimulation.Fly.DebugViz
             if (kind == KindHide)
             {
                 ApplyHide(requestId);
+                return;
+            }
+
+            if (kind == KindDemoAck)
+            {
+                LastDemoAckRequestId = requestId;
+                LastDemoAckOk = msg.ReadInt32() != 0;
+                LastDemoAckName = msg.ReadString() ?? "";
+                DemoAckReceived?.Invoke();
                 return;
             }
 

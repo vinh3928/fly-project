@@ -134,24 +134,56 @@ namespace FlySimulation.Tests.EditMode
             {
                 fly.transform.position = new Vector3(1f, 0.02f, 2f);
                 fly.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
-                var marker = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                marker.transform.SetParent(fly.transform, false);
-                marker.transform.localPosition = Vector3.zero;
-                marker.transform.localScale = Vector3.one * 0.02f;
 
                 var cam = camGo.AddComponent<Camera>();
                 var display = camGo.AddComponent<SkillPromoteDisplay>();
                 display.Bind(fly.transform);
                 display.SnapToTargetForTests();
 
-                Vector3 toFly = fly.transform.position - camGo.transform.position;
+                Vector3 lookAt = fly.transform.TransformPoint(new Vector3(0f, 0.012f, 0f));
+                Vector3 toFly = lookAt - camGo.transform.position;
                 float align = Vector3.Dot(camGo.transform.forward.normalized, toFly.normalized);
                 Assert.Greater(align, 0.95f, "Camera should look toward the fly center");
                 Assert.AreEqual(SkillPromoteDisplay.TargetDisplayIndex, cam.targetDisplay);
+
+                // Hard-locked local offset (behind + above in body space).
+                Vector3 expectedPos = fly.transform.TransformPoint(new Vector3(0f, 0.035f, -0.14f));
+                Assert.Less(Vector3.Distance(camGo.transform.position, expectedPos), 1e-4f);
             }
             finally
             {
                 Time.timeScale = 1f;
+                Object.DestroyImmediate(camGo);
+                Object.DestroyImmediate(fly);
+            }
+        }
+
+        [Test]
+        public void BodyFrameCenter_StableWhenLegMeshMovesDown()
+        {
+            var fly = new GameObject("FlyWithBobbingLeg");
+            var camGo = new GameObject("SkillPromoteStableCam");
+            try
+            {
+                fly.transform.position = new Vector3(0.5f, 0.02f, -0.25f);
+                var leg = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                leg.transform.SetParent(fly.transform, false);
+                leg.transform.localPosition = new Vector3(0f, -0.08f, 0f);
+                leg.transform.localScale = Vector3.one * 0.02f;
+
+                camGo.AddComponent<Camera>();
+                var display = camGo.AddComponent<SkillPromoteDisplay>();
+                display.Bind(fly.transform);
+                display.SnapToTargetForTests();
+                Vector3 before = camGo.transform.position;
+
+                leg.transform.localPosition = new Vector3(0f, -0.2f, 0f);
+                display.SnapToTargetForTests();
+                Assert.Less(Vector3.Distance(camGo.transform.position, before), 1e-4f,
+                    "Leg mesh motion must not move Display 4 off the body frame");
+            }
+            finally
+            {
                 Object.DestroyImmediate(camGo);
                 Object.DestroyImmediate(fly);
             }
@@ -219,6 +251,45 @@ namespace FlySimulation.Tests.EditMode
             {
                 Object.DestroyImmediate(go);
             }
+        }
+
+        [Test]
+        public void DemoTeleop_ConstantsMatchChannelGoalDim()
+        {
+            Assert.AreEqual(6, SkillPromoteDisplay.DemoGoalDim);
+            Assert.AreEqual(KeyCode.R, SkillPromoteDisplay.DemoRecordKey);
+            Assert.AreEqual(KeyCode.J, SkillPromoteDisplay.DemoJumpKey);
+            Assert.AreEqual(KeyCode.LeftShift, SkillPromoteDisplay.DemoFlapKey);
+            Assert.AreEqual(KeyCode.E, SkillPromoteDisplay.DemoClimbKey);
+            Assert.AreEqual(KeyCode.Q, SkillPromoteDisplay.DemoDescendKey);
+            Assert.AreEqual(KeyCode.T, SkillPromoteDisplay.TestKey);
+        }
+
+        [Test]
+        public void Awake_ShowsCommandLegend()
+        {
+            var go = new GameObject("legend_display4");
+            try
+            {
+                go.AddComponent<Camera>();
+                var display = go.AddComponent<SkillPromoteDisplay>();
+                // Awake builds the Display 4 canvas + legend.
+                StringAssert.Contains("Commands", display.LegendText);
+                StringAssert.Contains("Takeoff", display.LegendText);
+                StringAssert.Contains("Flap", display.LegendText);
+                StringAssert.Contains("Record", display.LegendText);
+                Assert.AreEqual(SkillPromoteDisplay.CommandLegendText, display.LegendText);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
+
+        [Test]
+        public void CommandLegend_MentionsWasdSteer()
+        {
+            StringAssert.Contains("WASD", SkillPromoteDisplay.CommandLegendText);
         }
     }
 }

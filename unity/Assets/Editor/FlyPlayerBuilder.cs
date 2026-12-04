@@ -200,7 +200,7 @@ namespace FlySimulation.EditorTools
             yaml = System.Text.RegularExpressions.Regex.Replace(
                 yaml,
                 @"m_NumContinuousActions:\s*\d+",
-                "m_NumContinuousActions: 5");
+                "m_NumContinuousActions: 6");
             File.WriteAllText(path, yaml);
         }
 

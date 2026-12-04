@@ -52,6 +52,25 @@ namespace FlySimulation.Tests.EditMode
             Vector3 force = BalanceController.ComputeHeightForce(0.01f, 0f, 0.02f, 60f, 12f);
             Assert.Greater(force.y, 0f);
         }
+
+        [Test]
+        public void HardLockHeight_PropertyRoundTrips()
+        {
+            var go = new GameObject("BalanceHardLock");
+            try
+            {
+                var balance = go.AddComponent<BalanceController>();
+                Assert.IsTrue(balance.HardLockHeight);
+                balance.HardLockHeight = false;
+                Assert.IsFalse(balance.HardLockHeight);
+                balance.HardLockHeight = true;
+                Assert.IsTrue(balance.HardLockHeight);
+            }
+            finally
+            {
+                Object.DestroyImmediate(go);
+            }
+        }
     }
 
     public sealed class FootRaycastTests
