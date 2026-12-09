@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from flybrain.unity_env import UnityFlyConfig, resolve_unity_file_name
+from flybrain.unity_env import (
+    UnityFlyConfig,
+    _safe_mlagents_version,
+    check_mlagents_communication_compatibility,
+    resolve_unity_file_name,
+)
 
 
 def test_editor_connect_skips_build_fallback(monkeypatch, tmp_path: Path) -> None:
@@ -23,6 +28,21 @@ def test_editor_connect_skips_build_fallback(monkeypatch, tmp_path: Path) -> Non
 
     explicit = UnityFlyConfig(file_name="/custom/player", editor_connect=True)
     assert resolve_unity_file_name(explicit) == "/custom/player"
+
+
+def test_safe_mlagents_version_handles_empty_and_invalid() -> None:
+    """Unity editor handshake can send communication_version='' — must not crash."""
+    assert str(_safe_mlagents_version("", fallback="1.5.0")) == "1.5.0"
+    assert str(_safe_mlagents_version(None, fallback="1.5.0")) == "1.5.0"
+    assert str(_safe_mlagents_version("1.5.0", fallback="0.0.0")) == "1.5.0"
+    assert str(_safe_mlagents_version("1.5.0-preview", fallback="0.0.0")) == "1.5.0"
+    assert str(_safe_mlagents_version("not-a-version", fallback="1.5.0")) == "1.5.0"
+
+
+def test_mlagents_compat_accepts_empty_unity_version() -> None:
+    assert check_mlagents_communication_compatibility("", "1.5.0", "") is True
+    assert check_mlagents_communication_compatibility("1.5.0", "1.5.0", "4.0.3") is True
+    assert check_mlagents_communication_compatibility("2.0.0", "1.5.0", "9.0.0") is False
 
 
 def test_editor_default_port_is_5004() -> None:
@@ -45,3 +65,13 @@ def test_editor_connect_instructions_are_not_inverted() -> None:
     text = script.read_text(encoding="utf-8")
     assert "Do NOT wait for unity_env_ready first" in text
     assert "_open_editor_env_early" in text
+
+
+def test_ensure_behavior_error_mentions_play_order() -> None:
+    """Empty behavior_specs must tell the user to Stop Play / Listening / Play."""
+    from flybrain import unity_env as ue
+
+    src = Path(ue.__file__).read_text(encoding="utf-8")
+    assert "no ML-Agents behaviors" in src
+    assert "Listening on port" in src
+    assert "Stop Play" in src

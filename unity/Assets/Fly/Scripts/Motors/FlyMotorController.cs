@@ -1,3 +1,4 @@
+using FlySimulation.Environment;
 using FlySimulation.Fly.Body;
 using UnityEngine;
 
@@ -39,24 +40,37 @@ namespace FlySimulation.Fly.Motors
         [SerializeField] private float jumpTrigger = 0.5f;
         [Tooltip("Airspeed multiplier vs walkSpeed while flying.")]
         [SerializeField] private float airSpeedMul = 1.35f;
-        [Tooltip("Vertical accel from full wingbeat frequency (m/s^2).")]
-        [SerializeField] private float flightLiftAccel = 7.0f;
+        [Tooltip("Vertical accel from full wingbeat frequency (m/s^2). ~cancel gravity near lift 0.9.")]
+        [SerializeField] private float flightLiftAccel = 6.0f;
         [Tooltip("Climb/descend scale from height channel around 0.5.")]
-        [SerializeField] private float flightClimbAccel = 2.0f;
+        [SerializeField] private float flightClimbAccel = 3.0f;
         [Tooltip("Land when near ground if frequency is below this and height ≤ 0.55.")]
         [SerializeField] private float landLiftThreshold = 0.55f;
-        [Tooltip("Hard cap above stand height so flight cannot hit the chamber ceiling.")]
-        [SerializeField] private float maxAltitudeAboveStand = 0.06f;
+        [Tooltip("Meters of altitude gained per +0.5 on the height channel while flying (no hard ceiling).")]
+        [SerializeField] private float maxAltitudeAboveStand = 0.18f;
+        [Tooltip("Extra ballistic height per airborne J while flapping hard (meters).")]
+        [SerializeField] private float airborneFlapJumpBoostHeight = 0.05f;
+        [Tooltip("Ballistic drop height used for K dive (meters). Larger than J hop.")]
+        [SerializeField] private float diveBoostHeight = 0.14f;
+        [Tooltip("After K, ignore plane-seek this long so flap cannot cancel the fall.")]
+        [SerializeField] private float diveCoastSeconds = 0.45f;
+        [Tooltip("How hard flapping seeks the height-channel flight plane (P gain).")]
+        [SerializeField] private float flightPlaneSeek = 18f;
+        [Tooltip("Vertical damping while flapping toward the flight plane (D gain). Stops bounce.")]
+        [SerializeField] private float flightPlaneDamp = 12f;
 
         private float _phase;
         private readonly float[] _jointTargets = new float[18];
         private float _proboscisExtension;
         private float _lastEffort;
         private float _jumpCommand;
+        private float _diveCommand;
         private float _frequencyCommand = 0.5f;
         private float _verticalVel;
         private bool _airborne;
         private float _jumpCooldownRemaining;
+        private float _diveCooldownRemaining;
+        private float _diveCoastRemaining;
 
         public float LastMotorEffort => _lastEffort;
         public ControlMode Mode => mode;
@@ -64,6 +78,13 @@ namespace FlySimulation.Fly.Motors
         public float TurnBias => turnBias;
         public float GaitPhase => _phase;
         public bool IsAirborne => _airborne;
+        /// <summary>
+        /// True when paying flight/wing energy: airborne, or commanding a flight-height
+        /// flap (height &gt; 0.55 with lift above the land threshold).
+        /// </summary>
+        public bool IsUsingWings =>
+            _airborne
+            || (_frequencyCommand >= landLiftThreshold && bodyHeightCommand > 0.55f);
         public float JumpCommand => _jumpCommand;
         public float FrequencyCommand => _frequencyCommand;
         public float HeightCommand => bodyHeightCommand;
@@ -108,7 +129,8 @@ namespace FlySimulation.Fly.Motors
             mode = ControlMode.HighLevelGait;
             walkForward = Mathf.Clamp(forward, -1f, 1f);
             turnBias = Mathf.Clamp(turn, -1f, 1f);
-            bodyHeightCommand = Mathf.Clamp01(height);
+            // Height may exceed 1 while teaching climb planes (Shift+J); gait code clamps locally.
+            bodyHeightCommand = Mathf.Max(0f, height);
             _frequencyCommand = Mathf.Clamp01(frequency);
             stepFrequency = Mathf.Lerp(0.5f, 4f, _frequencyCommand);
         }
@@ -117,6 +139,41 @@ namespace FlySimulation.Fly.Motors
         public void SetJump(float jump)
         {
             _jumpCommand = Mathf.Clamp01(jump);
+        }
+
+        /// <summary>0–1 pulse; ≥ trigger dives while airborne (opposite of jump boost).</summary>
+        public void SetDive(float dive)
+        {
+            _diveCommand = Mathf.Clamp01(dive);
+        }
+
+        /// <summary>Pending dive strength (tests / teleop diagnostics).</summary>
+        public float DiveCommand => _diveCommand;
+        /// <summary>True while K-dive coast suppresses plane-seek (forced fall).</summary>
+        public bool IsDiveCoasting => _diveCoastRemaining > 0f;
+
+        /// <summary>
+        /// Height-channel value that seeks the fly's current altitude (for Shift hover re-anchor).
+        /// Prevents a leftover sky-high teach height from forcing continuous climb.
+        /// </summary>
+        public float HeightCommandForCurrentAltitude()
+        {
+            if (body == null || body.RootBody == null)
+            {
+                return bodyHeightCommand;
+            }
+
+            Vector3 pos = body.RootBody.position;
+            float floorY = pos.y;
+            if (TrySampleFlightFloorY(pos, out float groundY))
+            {
+                floorY = groundY;
+            }
+
+            float above = Mathf.Max(0f, pos.y - floorY);
+            float lowPlane = Mathf.Max(jumpImpulseHeight * 2f, 0.025f);
+            float planeT = Mathf.Max(0f, (above - lowPlane) / Mathf.Max(0.01f, maxAltitudeAboveStand));
+            return 0.5f + planeT * 0.5f;
         }
 
         public void SetDirectJointTargets(float[] targets18)
@@ -156,6 +213,11 @@ namespace FlySimulation.Fly.Motors
                 _jumpCooldownRemaining = Mathf.Max(0f, _jumpCooldownRemaining - Mathf.Max(0f, dt));
             }
 
+            if (_diveCooldownRemaining > 0f)
+            {
+                _diveCooldownRemaining = Mathf.Max(0f, _diveCooldownRemaining - Mathf.Max(0f, dt));
+            }
+
             if (mode == ControlMode.HighLevelGait)
             {
                 UpdateGait(dt);
@@ -167,9 +229,10 @@ namespace FlySimulation.Fly.Motors
                 ApplyDirectTargets();
             }
 
+            bool flightEffort = IsUsingWings;
             _lastEffort = Mathf.Clamp01(
                 Mathf.Abs(walkForward) + Mathf.Abs(turnBias) + _proboscisExtension * 0.1f +
-                (_airborne ? 0.35f + _frequencyCommand * 0.4f : 0f) + _jumpCommand * 0.25f);
+                (flightEffort ? 0.35f + _frequencyCommand * 0.4f : 0f) + _jumpCommand * 0.25f);
         }
 
         /// <summary>
@@ -253,7 +316,7 @@ namespace FlySimulation.Fly.Motors
                 forward.Normalize();
             }
 
-            float standY = body.Balance != null ? body.Balance.TargetHeight : rb.position.y;
+            float standY = rb.position.y;
             TryStartJump(standY);
             TryAirborneJumpBoost();
 
@@ -262,14 +325,39 @@ namespace FlySimulation.Fly.Motors
             Vector3 start = rb.position;
             if (!_airborne)
             {
-                start.y = standY;
+                // Plant on the rigid surface under the body (ground, flower, chamber).
+                if (TrySampleStandHeight(start, out float surfaceStandY))
+                {
+                    standY = surfaceStandY;
+                    start.y = standY;
+                }
             }
 
             Vector3 next = start + BodyClearance.ClampMove(body.transform, start, rb.rotation, delta);
 
             if (_airborne)
             {
-                IntegrateFlight(dt, standY, ref next);
+                float flightFloorY = standY;
+                if (TrySampleFlightFloorY(start, out float floorY))
+                {
+                    flightFloorY = floorY;
+                }
+
+                float velBeforeDive = _verticalVel;
+                IntegrateFlight(dt, flightFloorY, ref next);
+                // Dive after plane-seek so teleop K is not eaten by PD damp in the same tick.
+                TryAirborneDiveBoost();
+                if (_verticalVel < velBeforeDive)
+                {
+                    next.y += (_verticalVel - velBeforeDive) * dt;
+                    if (next.y <= flightFloorY)
+                    {
+                        next.y = flightFloorY;
+                        Land(flightFloorY);
+                    }
+                }
+
+                TryPerchOnSugarPad(ref next);
             }
 
             rb.MovePosition(next);
@@ -294,51 +382,255 @@ namespace FlySimulation.Fly.Motors
             }
 
             rb.angularVelocity = Vector3.zero;
+            body.StabilizeLocomotionSpin();
+        }
+
+        /// <summary>Body origin above the contacted surface so the feet, not the thorax sphere, meet it.</summary>
+        private float SurfaceClearance()
+        {
+            return body != null ? body.StandClearance() : FlyBodyController.GroundRadius;
+        }
+
+        /// <summary>True for colliders on the fly. A downward ray otherwise hits the body shell and the stand climbs every tick.</summary>
+        private bool IsFlyCollider(Collider col)
+        {
+            if (col == null || body == null)
+            {
+                return false;
+            }
+
+            Transform hit = col.transform;
+            Transform root = body.transform;
+            return hit == root || hit.IsChildOf(root);
+        }
+
+        /// <summary>Body-center stand height on the nearest rigid surface under <paramref name="position"/>.</summary>
+        private bool TrySampleStandHeight(Vector3 position, out float standY)
+        {
+            standY = position.y;
+            Vector3 origin = position + Vector3.up * 0.04f;
+            RaycastHit[] hits = Physics.RaycastAll(
+                origin,
+                Vector3.down,
+                0.35f,
+                Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            float bestDistance = float.MaxValue;
+            bool found = false;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                RaycastHit hit = hits[i];
+                if (IsFlyCollider(hit.collider) || hit.normal.y < 0.35f)
+                {
+                    continue;
+                }
+
+                if (hit.distance < bestDistance)
+                {
+                    bestDistance = hit.distance;
+                    standY = hit.point.y + SurfaceClearance();
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>Lowest walkable rigid surface under the fly (meadow, chamber, flower).</summary>
+        private bool TrySampleFlightFloorY(Vector3 position, out float floorStandY)
+        {
+            floorStandY = position.y;
+            Vector3 origin = position + Vector3.up * 0.05f;
+            RaycastHit[] hits = Physics.RaycastAll(
+                origin,
+                Vector3.down,
+                80f,
+                Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            float bestDistance = -1f;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                RaycastHit hit = hits[i];
+                if (IsFlyCollider(hit.collider) || hit.normal.y < 0.35f)
+                {
+                    continue;
+                }
+
+                if (hit.distance > bestDistance)
+                {
+                    bestDistance = hit.distance;
+                    floorStandY = hit.point.y + SurfaceClearance();
+                }
+            }
+
+            return bestDistance >= 0f;
+        }
+
+        /// <summary>
+        /// Settle onto a sugar nectar pad when descending onto it so feeding is stable
+        /// (no flight-plane vs collider fight).
+        /// </summary>
+        private void TryPerchOnSugarPad(ref Vector3 next)
+        {
+            if (_verticalVel > 0.2f)
+            {
+                return;
+            }
+
+            Vector3 origin = next + Vector3.up * 0.02f;
+            RaycastHit[] hits = Physics.RaycastAll(
+                origin,
+                Vector3.down,
+                0.06f,
+                Physics.DefaultRaycastLayers,
+                QueryTriggerInteraction.Ignore);
+            RaycastHit hit = default;
+            bool found = false;
+            float bestDistance = float.MaxValue;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                if (IsFlyCollider(hits[i].collider) || hits[i].distance >= bestDistance)
+                {
+                    continue;
+                }
+
+                bestDistance = hits[i].distance;
+                hit = hits[i];
+                found = true;
+            }
+
+            if (!found)
+            {
+                return;
+            }
+
+            var surface = hit.collider != null ? hit.collider.GetComponent<SurfaceChemistry>() : null;
+            if (surface == null || surface.Channels.Sugar < 0.2f)
+            {
+                return;
+            }
+
+            if (hit.normal.y < 0.5f)
+            {
+                return;
+            }
+
+            float padStandY = hit.point.y + SurfaceClearance();
+            if (next.y > padStandY + 0.025f)
+            {
+                return;
+            }
+
+            next.y = padStandY;
+            Land(padStandY);
         }
 
         private void IntegrateFlight(float dt, float standY, ref Vector3 next)
         {
             float lift = _frequencyCommand;
-            float climb = (bodyHeightCommand - 0.5f) * 2f; // -1..1
-            float accel = lift * flightLiftAccel - jumpGravity + climb * flightClimbAccel * Mathf.Max(lift, 0.15f);
-            _verticalVel += accel * dt;
-            // Clamp ascent speed so a flap can't punch through the chamber in one frame.
-            float maxUp = JumpTakeoffSpeed * 3f;
-            _verticalVel = Mathf.Clamp(_verticalVel, -jumpGravity, maxUp);
-            next.y = next.y + _verticalVel * dt;
-
-            float ceilingY = standY + Mathf.Max(jumpImpulseHeight, maxAltitudeAboveStand);
-            if (next.y > ceilingY)
+            if (_diveCoastRemaining > 0f)
             {
-                next.y = ceilingY;
-                if (_verticalVel > 0f)
+                // K dive coast: gravity only — Shift flap / plane-seek must not cancel the fall.
+                _diveCoastRemaining = Mathf.Max(0f, _diveCoastRemaining - Mathf.Max(0f, dt));
+                _verticalVel += -jumpGravity * 1.4f * dt;
+                _verticalVel = Mathf.Clamp(_verticalVel, -jumpGravity * 1.6f, JumpTakeoffSpeed);
+                next.y += _verticalVel * dt;
+
+                FinishFlightAltitude(standY, lift, ref next, forceLand: true);
+                return;
+            }
+
+            // Keep climb bias bounded; unbounded altitude comes from plane seek + height>1.
+            // Climb/descend bias scales with actual flap — zero lift ⇒ gravity only
+            // (do not floor at 0.15; that caused phantom ascent with idle wings).
+            //
+            // Walk/jump height (≤0.5): ballistic hop only — do not let walk flap
+            // plane-seek upward every tick after J (that was the endless climb).
+            // Intentional flight needs height > 0.5 (hover/climb/teach).
+            bool intentionalFlight = bodyHeightCommand > 0.5f + 1e-4f;
+            float liftThrust = intentionalFlight
+                ? lift
+                : Mathf.Min(lift, landLiftThreshold * 0.85f);
+            float climb = Mathf.Clamp((bodyHeightCommand - 0.5f) * 2f, -1f, 1f);
+            float accel = liftThrust * flightLiftAccel - jumpGravity
+                + climb * flightClimbAccel * liftThrust;
+
+            // Height channel picks a flight plane (0.5 → low hover; each +0.5 ≈ maxAltitudeAboveStand).
+            // PD seek (P + vertical damp) so Shift hover levels off instead of bouncing.
+            float planeT = Mathf.Max(0f, (bodyHeightCommand - 0.5f) / 0.5f);
+            float lowPlane = Mathf.Max(jumpImpulseHeight * 2f, 0.025f);
+            float targetAboveStand = lowPlane + planeT * Mathf.Max(0.01f, maxAltitudeAboveStand);
+            float targetY = standY + targetAboveStand;
+            float err = targetY - next.y;
+            if (lift >= landLiftThreshold)
+            {
+                float flap = Mathf.Max(lift, 0.35f);
+                // Hop/descend (height≤0.5): only pull downward / damp — never pump up after jump.
+                if (intentionalFlight || err < 0f)
+                {
+                    accel += err * flightPlaneSeek * flap;
+                }
+
+                accel -= _verticalVel * flightPlaneDamp * flap;
+            }
+
+            _verticalVel += accel * dt;
+            float climbIntent = intentionalFlight ? Mathf.Clamp01(planeT) : 0f;
+            float maxUp = JumpTakeoffSpeed * Mathf.Lerp(4f, 14f, climbIntent);
+            // Allow faster ascent when chasing a plane above the first step.
+            if (intentionalFlight && planeT > 1f)
+            {
+                maxUp = JumpTakeoffSpeed * 14f;
+            }
+
+            // Low height channel (mind/route descend): allow a faster drop without dive.
+            float maxDown = bodyHeightCommand < 0.4f ? jumpGravity * 1.6f : jumpGravity;
+            _verticalVel = Mathf.Clamp(_verticalVel, -maxDown, maxUp);
+
+            // Soft lock once on-plane: kill residual bobble while flapping.
+            if (intentionalFlight
+                && lift >= landLiftThreshold
+                && Mathf.Abs(err) < 0.008f
+                && Mathf.Abs(_verticalVel) < 0.12f)
+            {
+                _verticalVel *= 0.35f;
+                if (Mathf.Abs(_verticalVel) < 0.02f)
                 {
                     _verticalVel = 0f;
+                    next.y = targetY;
                 }
             }
 
-            if (body.Balance != null)
+            next.y = next.y + _verticalVel * dt;
+
+            FinishFlightAltitude(standY, lift, ref next, forceLand: false);
+        }
+
+        private void FinishFlightAltitude(float standY, float lift, ref Vector3 next, bool forceLand)
+        {
+            // Land when near the ground with weak flap, explicit descend, or dive coast.
+            if (next.y > standY)
             {
-                body.Balance.HardLockHeight = false;
+                return;
             }
 
-            // Land only when near the ground plane with insufficient flap / descend intent.
-            if (next.y <= standY)
+            bool weakLift = lift < landLiftThreshold && bodyHeightCommand <= 0.55f;
+            bool descendLand = bodyHeightCommand < 0.4f && _verticalVel <= 0.15f;
+            // Walk/jump height: land on contact — walk flap must not skim after a hop.
+            bool hopLand = bodyHeightCommand <= 0.5f + 1e-4f;
+            if (forceLand || weakLift || descendLand || hopLand
+                || _verticalVel <= 0f && lift < 0.35f)
             {
-                bool weakLift = lift < landLiftThreshold && bodyHeightCommand <= 0.55f;
-                if (weakLift || _verticalVel <= 0f && lift < 0.35f)
+                next.y = standY;
+                Land(standY);
+            }
+            else
+            {
+                // Skim / hold just above stand while flapping hard.
+                next.y = standY + 0.002f;
+                if (_verticalVel < 0f)
                 {
-                    next.y = standY;
-                    Land(standY);
-                }
-                else
-                {
-                    // Skim / hold just above stand while flapping hard.
-                    next.y = standY + 0.002f;
-                    if (_verticalVel < 0f)
-                    {
-                        _verticalVel = 0f;
-                    }
+                    _verticalVel = 0f;
                 }
             }
         }
@@ -358,10 +650,6 @@ namespace FlySimulation.Fly.Motors
             _verticalVel = JumpTakeoffSpeed * Mathf.Clamp01(_jumpCommand);
             _jumpCooldownRemaining = jumpCooldownSeconds;
             _jumpCommand = 0f;
-            if (body.Balance != null)
-            {
-                body.Balance.HardLockHeight = false;
-            }
 
             // Do not force climb height — sustained ascent is Shift flap / E, not J.
             _ = standY;
@@ -374,9 +662,50 @@ namespace FlySimulation.Fly.Motors
                 return;
             }
 
-            // Another ~1 cm tap while already flying.
-            _verticalVel += JumpTakeoffSpeed * Mathf.Clamp01(_jumpCommand);
+            // Ground-style hops stay ~1 cm; flapping hard makes each J a climb step (~3 cm).
+            float boostHeight = jumpImpulseHeight;
+            if (_frequencyCommand >= landLiftThreshold)
+            {
+                boostHeight = Mathf.Max(jumpImpulseHeight, airborneFlapJumpBoostHeight);
+            }
+
+            float boost = Mathf.Sqrt(Mathf.Max(1e-6f, 2f * jumpGravity * boostHeight))
+                * Mathf.Clamp01(_jumpCommand);
+            _verticalVel = Mathf.Max(_verticalVel, 0f) + boost;
             _jumpCooldownRemaining = jumpCooldownSeconds;
+            _jumpCommand = 0f;
+            _diveCommand = 0f;
+        }
+
+        private void TryAirborneDiveBoost()
+        {
+            if (_diveCommand < jumpTrigger)
+            {
+                return;
+            }
+
+            // Drop a failed/grounded pulse so sticky teleop cannot latch forever.
+            if (!_airborne)
+            {
+                _diveCommand = 0f;
+                return;
+            }
+
+            // Separate cooldown from J — shared jump cooldown made K feel dead after climb taps.
+            if (_diveCooldownRemaining > 0f)
+            {
+                return;
+            }
+
+            // Hard drop: stronger than a J hop, then coast without plane-seek.
+            float boostHeight = Mathf.Max(diveBoostHeight, airborneFlapJumpBoostHeight);
+            float boost = Mathf.Sqrt(Mathf.Max(1e-6f, 2f * jumpGravity * boostHeight))
+                * Mathf.Clamp01(_diveCommand);
+            float minDown = JumpTakeoffSpeed * 8f;
+            _verticalVel = Mathf.Min(_verticalVel, 0f) - Mathf.Max(boost, minDown);
+            _diveCoastRemaining = Mathf.Max(_diveCoastRemaining, diveCoastSeconds);
+            _diveCooldownRemaining = jumpCooldownSeconds;
+            _diveCommand = 0f;
             _jumpCommand = 0f;
         }
 
@@ -384,18 +713,17 @@ namespace FlySimulation.Fly.Motors
         {
             _airborne = false;
             _verticalVel = 0f;
+            _diveCoastRemaining = 0f;
             if (body != null && body.RootBody != null)
             {
                 Vector3 p = body.RootBody.position;
                 p.y = standY;
                 body.RootBody.position = p;
                 body.RootBody.linearVelocity = Vector3.zero;
+                body.RootBody.angularVelocity = Vector3.zero;
             }
 
-            if (body != null && body.Balance != null)
-            {
-                body.Balance.HardLockHeight = true;
-            }
+            body?.StabilizeLocomotionSpin();
         }
 
         private void ApplyDirectTargets()
@@ -419,10 +747,19 @@ namespace FlySimulation.Fly.Motors
             turnBias = 0f;
             _phase = 0f;
             _jumpCommand = 0f;
+            _diveCommand = 0f;
+            _diveCooldownRemaining = 0f;
+            _diveCoastRemaining = 0f;
             _frequencyCommand = 0.5f;
-            if (_airborne && body != null && body.Balance != null)
+            if (_airborne && body != null && body.RootBody != null)
             {
-                Land(body.Balance.TargetHeight);
+                float stand = body.RootBody.position.y;
+                if (TrySampleFlightFloorY(body.RootBody.position, out float floorY))
+                {
+                    stand = floorY;
+                }
+
+                Land(stand);
             }
 
             var legs = body != null ? body.Legs : null;

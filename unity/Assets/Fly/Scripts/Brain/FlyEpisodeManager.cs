@@ -36,9 +36,21 @@ namespace FlySimulation.Fly.Brain
         public event Action EpisodeStarted;
         public event Action<string> EpisodeEnded;
 
+        /// <summary>
+        /// Energy carried across a soft restart after physics_unstable so flight spin
+        /// pose resets do not refill the tank.
+        /// </summary>
+        private float _carriedEnergy = float.NaN;
+
         public void Configure(ExperimentConfiguration config)
         {
             configuration = config ?? ExperimentConfiguration.Default();
+        }
+
+        /// <summary>Wire homeostasis for EditMode tests / late binding.</summary>
+        public void BindHomeostasis(FlyHomeostasis homeo)
+        {
+            homeostasis = homeo;
         }
 
         public void BindStabilityMonitor(PhysicsStabilityMonitor monitor)
@@ -70,6 +82,12 @@ namespace FlySimulation.Fly.Brain
             body?.Configure(configuration);
             body?.ResetPose(spawn, rotation);
             homeostasis?.ResetState(configuration);
+            if (homeostasis != null && !float.IsNaN(_carriedEnergy))
+            {
+                homeostasis.ForceEnergy(_carriedEnergy);
+                _carriedEnergy = float.NaN;
+            }
+
             motors?.ApplyStanding();
 
             if (stabilityMonitor == null && body != null)
@@ -101,6 +119,18 @@ namespace FlySimulation.Fly.Brain
             if (!EpisodeActive)
             {
                 return;
+            }
+
+            // Pose resets after flight spin should not gift a full energy refill.
+            if (reason != null
+                && reason.StartsWith("physics_unstable", StringComparison.Ordinal)
+                && homeostasis != null)
+            {
+                _carriedEnergy = homeostasis.Energy;
+            }
+            else
+            {
+                _carriedEnergy = float.NaN;
             }
 
             EpisodeActive = false;

@@ -191,7 +191,9 @@ def _open_editor_env_early(port: int):
         ">>> If Unity says 'Couldn't connect to trainer... inference instead':\n"
         "    Stop Play, confirm this process still says Listening, press Play again.\n"
         ">>> If you Played once while Python was still importing, quit Play and retry\n"
-        "    (or restart the Unity Editor) so Academy is not stuck in inference.",
+        "    (or restart the Unity Editor) so Academy is not stuck in inference.\n"
+        ">>> 'no ML-Agents behaviors' = Play without trainer, or FlyAgent missing;\n"
+        "    Stop Play, restart this script, wait for Listening, then Play.",
         flush=True,
     )
     return UnityFlyEnv(

@@ -776,7 +776,6 @@ namespace FlySimulation.EditorTools
 
             var balance = fly.AddComponent<BalanceController>();
             balance.Bind(bodyRb);
-            balance.TargetHeight = config.FlySpawnPosition.y;
             body.BindBalance(balance);
             body.Configure(config);
 
@@ -912,7 +911,7 @@ namespace FlySimulation.EditorTools
             EditorUtility.SetDirty(fly);
             Debug.Log(
                 $"ML-Agents configured: behavior=FlyAgent obs={SensorManager.ExpectedVectorSize} " +
-                $"actions=5 decisionPeriod=10 decisionRequester={(decisionType != null)}");
+                $"actions=6 decisionPeriod=10 decisionRequester={(decisionType != null)}");
         }
 
         private static Type FindType(string fullName, string assemblyName)

@@ -305,6 +305,33 @@ def parse_pose_yaw(values: Sequence[float]) -> float | None:
     return float(values[3])
 
 
+# Grounded slope updates are centimeters. A larger jump is the fly in the air;
+# copying that Y into the place makes route-home chase a rising target.
+PLACE_ALTITUDE_MAX_STEP_M = 0.05
+
+
+def anchor_place_xyz(
+    previous: Sequence[float] | None,
+    xyz: Sequence[float],
+    *,
+    max_step_m: float = PLACE_ALTITUDE_MAX_STEP_M,
+) -> np.ndarray:
+    """New XZ sample, with altitude held when the sample jumps.
+
+    Walking may nudge Y by at most ``max_step_m``. An airborne revisit must not
+    raise or drag the remembered perch.
+    """
+    new = np.asarray(xyz, dtype=np.float32).reshape(-1)[:3].copy()
+    if previous is None or new.size < 3:
+        return new
+    prev = np.asarray(previous, dtype=np.float32).reshape(-1)
+    if prev.size < 3 or not np.isfinite(prev[1]) or not np.isfinite(new[1]):
+        return new
+    if abs(float(new[1]) - float(prev[1])) > float(max_step_m):
+        new[1] = float(prev[1])
+    return new
+
+
 def world_bearing_turn(
     fly_xyz: Sequence[float],
     fly_yaw_deg: float,
@@ -390,11 +417,16 @@ class RoutePathDebugChannel:
         return self._impl
 
     def record_place_pose(self, place_id: Any, pose: np.ndarray | None = None) -> None:
-        """Remember world XYZ for a place id (from Unity pose or explicit)."""
+        """Remember world XYZ for a place id (from Unity pose or explicit).
+
+        Altitude sticks: a later sample more than a few centimeters off the
+        stored Y is an airborne pass and must not move the perch.
+        """
         p = pose if pose is not None else self.last_pose
         if place_id is None or p is None or np.asarray(p).size < 3:
             return
-        self._place_poses[str(place_id)] = np.asarray(p, dtype=np.float32)[:3].copy()
+        key = str(place_id)
+        self._place_poses[key] = anchor_place_xyz(self._place_poses.get(key), p)
 
     def pose_for(self, place_id: Any) -> np.ndarray | None:
         return self._place_poses.get(str(place_id))

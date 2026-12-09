@@ -259,6 +259,7 @@ namespace FlySimulation.Tests.EditMode
             Assert.AreEqual(6, SkillPromoteDisplay.DemoGoalDim);
             Assert.AreEqual(KeyCode.R, SkillPromoteDisplay.DemoRecordKey);
             Assert.AreEqual(KeyCode.J, SkillPromoteDisplay.DemoJumpKey);
+            Assert.AreEqual(KeyCode.K, SkillPromoteDisplay.DemoDiveKey);
             Assert.AreEqual(KeyCode.LeftShift, SkillPromoteDisplay.DemoFlapKey);
             Assert.AreEqual(KeyCode.E, SkillPromoteDisplay.DemoClimbKey);
             Assert.AreEqual(KeyCode.Q, SkillPromoteDisplay.DemoDescendKey);
@@ -290,6 +291,23 @@ namespace FlySimulation.Tests.EditMode
         public void CommandLegend_MentionsWasdSteer()
         {
             StringAssert.Contains("WASD", SkillPromoteDisplay.CommandLegendText);
+            StringAssert.Contains("Shift+J climb plane", SkillPromoteDisplay.CommandLegendText);
+            StringAssert.Contains("Fall / dive", SkillPromoteDisplay.CommandLegendText);
+            StringAssert.Contains("re-anchors altitude", SkillPromoteDisplay.CommandLegendText);
+            StringAssert.Contains("Q no Shift OK", SkillPromoteDisplay.CommandLegendText);
+            Assert.Greater(SkillPromoteDisplay.DemoTeachHeightMax, 1f);
+        }
+
+        [Test]
+        public void DiveStep_DropsFromCurrentAltitudeNotSkyTeachHeight()
+        {
+            // Mirrors SampleDemoTeleopInput K handling: leftover high teach height must
+            // not ignore a dive step — drop from min(teach, currentPlane).
+            const float skyTeach = 2.4f;
+            const float currentPlane = 0.85f;
+            float stepped = Mathf.Clamp(Mathf.Min(skyTeach, currentPlane) - 0.25f, 0.05f, 8f);
+            Assert.Less(stepped, currentPlane);
+            Assert.AreEqual(0.6f, stepped, 1e-4f);
         }
     }
 }

@@ -27,41 +27,101 @@ DEFAULT_VISION_SIZE = 64
 _MLAGENTS_VERSION_PATCHED = False
 
 
+def _safe_mlagents_version(raw: object, *, fallback: str) -> "Version":
+    """Parse a Unity/Python API version; empty or invalid → fallback (never raise)."""
+    from packaging.version import InvalidVersion, Version
+
+    def _finalize(v: "Version") -> "Version":
+        # Handshake only needs major/minor; drop preview/rc noise.
+        return Version(f"{v.major}.{v.minor}.{v.micro}")
+
+    text = str(raw or "").strip()
+    if not text:
+        return _finalize(Version(fallback))
+    try:
+        return _finalize(Version(text))
+    except InvalidVersion:
+        # Keep dotted numeric prefix if present (e.g. "1.5.0-preview" → "1.5.0").
+        digits = []
+        for ch in text:
+            if ch.isdigit() or ch == ".":
+                digits.append(ch)
+            elif digits:
+                break
+        cleaned = "".join(digits).strip(".")
+        if cleaned:
+            try:
+                return _finalize(Version(cleaned))
+            except InvalidVersion:
+                pass
+        return _finalize(Version(fallback))
+
+
+def check_mlagents_communication_compatibility(
+    unity_com_ver: str,
+    python_api_version: str,
+    unity_package_version: str = "",
+    *,
+    api_fallback: str = "1.5.0",
+) -> bool:
+    """Major-version handshake used by the UnityEnvironment monkeypatch."""
+    api_raw = str(python_api_version or api_fallback).strip() or api_fallback
+    unity_raw = str(unity_com_ver or "").strip()
+    unity = _safe_mlagents_version(unity_raw, fallback=api_raw)
+    api = _safe_mlagents_version(api_raw, fallback=api_fallback)
+    if unity.major == 0:
+        return unity.major == api.major and unity.minor == api.minor
+    return unity.major == api.major
+
+
 def _patch_mlagents_strictversion() -> None:
     """mlagents_envs 1.1.0 uses distutils StrictVersion.version — broken on some setuptools.
 
     Newer setuptools/distutils shims expose StrictVersion without ``.version``, which
     crashes UnityEnvironment.__init__ with:
     AttributeError: 'StrictVersion' object has no attribute 'version'
+
+    Also tolerate Unity sending an empty communication_version on editor handshake
+    (packaging.Version('') raises InvalidVersion).
     """
     global _MLAGENTS_VERSION_PATCHED
     if _MLAGENTS_VERSION_PATCHED:
         return
     try:
         import mlagents_envs.environment as env_mod
-        from packaging.version import Version
     except Exception:
         return
+
+    api_fallback = str(getattr(env_mod.UnityEnvironment, "API_VERSION", "1.5.0") or "1.5.0")
 
     def _check_communication_compatibility(
         unity_com_ver: str, python_api_version: str, unity_package_version: str
     ) -> bool:
-        unity = Version(str(unity_com_ver))
-        api = Version(str(python_api_version))
-        if unity.major == 0:
-            if unity.major != api.major or unity.minor != api.minor:
-                return False
-        elif unity.major != api.major:
-            return False
+        unity_raw = str(unity_com_ver or "").strip()
+        api_raw = str(python_api_version or api_fallback).strip() or api_fallback
         logger = getattr(env_mod, "logger", None)
-        if logger is not None:
+        if not unity_raw and logger is not None:
+            logger.warning(
+                "Unity sent empty communication_version (package=%r); "
+                "assuming compatible with Python API %s. If the env stalls, "
+                "Stop Play and press Play again after 'Listening on port'.",
+                unity_package_version,
+                api_raw,
+            )
+        ok = check_mlagents_communication_compatibility(
+            unity_com_ver,
+            python_api_version,
+            unity_package_version,
+            api_fallback=api_fallback,
+        )
+        if ok and logger is not None:
             logger.info(
                 "Connected to Unity environment with package version %s "
                 "and communication version %s",
-                unity_package_version,
-                unity_com_ver,
+                unity_package_version or "?",
+                unity_raw or api_raw,
             )
-        return True
+        return ok
 
     env_mod.UnityEnvironment._check_communication_compatibility = staticmethod(
         _check_communication_compatibility
@@ -363,7 +423,7 @@ class UnityFlyEnv(gym.Env if gym is not None else object):
         self._left_eye: np.ndarray | None = None
         self._right_eye: np.ndarray | None = None
         self._env.reset()
-        self._ensure_behavior()
+        self._ensure_behavior(retries=12 if self.config.editor_connect else 1)
         spec = self._env.behavior_specs[self._behavior]
         obs_size = DEFAULT_OBS_DIM
         for o in spec.observation_specs:
@@ -387,10 +447,34 @@ class UnityFlyEnv(gym.Env if gym is not None else object):
     def right_eye(self) -> np.ndarray | None:
         return self._right_eye
 
-    def _ensure_behavior(self) -> None:
-        names = list(self._env.behavior_specs.keys())
+    def _ensure_behavior(self, *, retries: int = 1, pause_s: float = 0.5) -> None:
+        """Resolve FlyAgent (or prefix). Retry — editor Play can connect before Agent registers."""
+        import time
+
+        names: list[str] = []
+        attempts = max(1, int(retries))
+        for attempt in range(attempts):
+            names = list(self._env.behavior_specs.keys())
+            if names:
+                break
+            if attempt + 1 >= attempts:
+                break
+            # Soft reset gives late-enabled Agents a chance to register.
+            try:
+                self._env.reset()
+            except Exception:
+                pass
+            time.sleep(max(0.05, float(pause_s)))
+
         if not names:
-            raise RuntimeError("Unity environment reported no ML-Agents behaviors")
+            raise RuntimeError(
+                "Unity environment reported no ML-Agents behaviors. "
+                "The Editor usually entered Play without a trainer (inference mode), "
+                "or Chamber.unity has no enabled FlyAgent.\n"
+                "Fix: Stop Play in Unity → restart this script → wait until it prints "
+                "'Listening on port …' → press Play in Chamber.unity "
+                "(do not Play first). If it keeps failing, restart the Unity Editor."
+            )
         if self._behavior not in names:
             # Editor/build may register "FlyAgent?team=0" — match prefix.
             match = next((n for n in names if n.startswith(self._behavior)), names[0])

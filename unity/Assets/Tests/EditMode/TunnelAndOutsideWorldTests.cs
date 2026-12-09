@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using FlySimulation.Environment;
 using FlySimulation.Experiments;
+using FlySimulation.Fly.Body;
 using FlySimulation.Fly.Sensors;
 using NUnit.Framework;
 using UnityEngine;
@@ -261,6 +262,8 @@ namespace FlySimulation.Tests.EditMode
             var config = Config;
             Rect meadow = OutsideWorldLayout.MeadowRect(TunnelLayout.ExitZ(config));
             float flyHeight = config.FlySpawnPosition.y;
+            // ~1 cm body (GroundRadius 5 mm); bloom must be many body-lengths across to walk.
+            float minWalkableHead = FlyBodyController.GroundRadius * 20f;
             foreach (var flower in Generate().Where(p => p.Kind == OutsideFeature.Flower))
             {
                 Assert.IsTrue(meadow.Contains(new Vector2(flower.Position.x, flower.Position.z)));
@@ -268,6 +271,9 @@ namespace FlySimulation.Tests.EditMode
                 Assert.GreaterOrEqual(flower.Height, OutsideWorldLayout.FlowerMinHeight);
                 Assert.LessOrEqual(flower.Height, OutsideWorldLayout.FlowerMaxHeight);
                 Assert.Greater(flower.Height, flyHeight * 2f);
+                Assert.GreaterOrEqual(flower.Width, OutsideWorldLayout.FlowerMinHeadWidth);
+                Assert.LessOrEqual(flower.Width, OutsideWorldLayout.FlowerMaxHeadWidth);
+                Assert.GreaterOrEqual(flower.Width, minWalkableHead, "head must be walkable for the fly");
             }
         }
 
@@ -393,8 +399,21 @@ namespace FlySimulation.Tests.EditMode
 
             Transform flower = root.transform.Find(OutsideWorldBuilder.FlowerGroupName).GetChild(0);
             Assert.IsNotNull(flower.Find("Stem").GetComponent<Collider>(), "stems are obstacles");
-            Assert.IsNull(flower.Find("Petal_0").GetComponent<Collider>(), "petals are decoration");
+            Assert.IsNull(flower.Find("Petal_0").GetComponent<Collider>(), "petals are decoration (no spin contacts)");
             Assert.AreEqual(OutsideWorldBuilder.PetalsPerFlower, flower.Cast<Transform>().Count(t => t.name.StartsWith("Petal_")));
+
+            Transform center = flower.Find("Center");
+            Assert.IsNotNull(center);
+            Assert.IsNotNull(center.GetComponent<Collider>(), "flower center should be physically feedable");
+            Assert.IsNotNull(center.GetComponent<MeshFilter>(), "nectar pad uses cylinder mesh");
+            Assert.Greater(center.localScale.x, 0.07f, "nectar disc large enough to stand/walk on");
+            Assert.Less(center.localScale.y, center.localScale.x * 0.2f, "nectar disc should be a flat cylinder pad");
+            Assert.IsNotNull(center.GetComponent<Collider>().sharedMaterial, "pad should damp bounce");
+            var source = center.GetComponent<ChemicalSource>();
+            Assert.IsNotNull(source, "flower center should emit sugar plume");
+            Assert.AreEqual(ChemicalSource.SourceType.Sugar, source.Type);
+            Assert.AreEqual(ExperimentConfiguration.SugarPlumeRadius, source.Spread, 1e-6f);
+            Assert.IsNotNull(center.GetComponent<SurfaceChemistry>(), "flower center should provide sugar taste on contact");
         }
 
         [Test]

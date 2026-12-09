@@ -58,6 +58,7 @@ namespace FlySimulation.Fly.Brain
                 motors.SetHighLevelCommands(0f, 0f, 0.5f, 0.5f);
                 motors.SetProboscisExtension(0f);
                 motors.SetJump(0f);
+                motors.SetDive(0f);
             }
         }
         public long SimulationStepCount =>
@@ -356,7 +357,7 @@ namespace FlySimulation.Fly.Brain
                 homeostasis.Tick(
                     Time.fixedDeltaTime,
                     motors.LastMotorEffort,
-                    usingWings: motors.IsAirborne);
+                    usingWings: motors.IsUsingWings);
             }
 
             TryConsumeFood();

@@ -12,7 +12,8 @@ walks the place graph (opening-aware shortest path) to a food home:
 
 While routing, rising smell reinforces the current heading (blend antenna bearing);
 walls outside bias steering toward an opening (chamber entrance) instead of
-pushing through the wall.
+pushing through the wall. World XYZ mode also sets height/frequency so the fly
+climbs or descends toward the checkpoint (not XZ yaw alone).
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from flybrain.memory.place_graph import (
     edge_toward,
     path_hops_from_ids,
 )
+from flybrain.motor.flight import JUMP_IMPULSE_HEIGHT, LAND_LIFT_THRESHOLD, MAX_ALTITUDE_ABOVE_STAND
 from flybrain.thinking.composer import is_hungry
 
 ROUTE_TURN_MAX = 1.0
@@ -94,6 +96,13 @@ DEFAULT_ORBIT_ESCAPE_TICKS = 6
 DEFAULT_ORBIT_ESCAPE_FORWARD = 0.55
 DEFAULT_ORBIT_ESCAPE_TURN = 0.35
 DEFAULT_ORBIT_CLEAR_AFTER = 2
+# Full XYZ route: height/frequency toward checkpoint altitude (Unity plane seek).
+DEFAULT_ROUTE_FLAP_FREQ = 0.85
+# ≥ landLiftThreshold (0.55) so Unity plane-seek pulls toward the low height plane.
+DEFAULT_DESCEND_FREEFALL_FREQ = 0.6
+DEFAULT_DESCEND_HEIGHT = 0.25  # low flight plane (channels 2/3 only — no dive)
+DEFAULT_DESCEND_FREEFALL_M = 0.5  # descend when target is this far below
+DEFAULT_WORLD_SKY_SKIP_DY = 0.5  # intermediate hop far above fly → soft-consume when XZ close
 # Enclosed labels that may become permanent food home from smell / sugar sense.
 _FOOD_HOME_LABELS = frozenset({"puddle", "place"})
 # Outdoor plume labels: trail reverse + optional permanent sugar_smell bookmark.
@@ -156,7 +165,15 @@ class RouteHomeConfig:
     # Prefer Unity world XYZ bearing to the next place over remembered edge turns.
     world_steer: bool = True
     world_steer_gain: float = 1.0
-    world_arrive_m: float = 0.15  # checkpoint radius in XZ (meters)
+    world_arrive_m: float = 0.15  # checkpoint radius in XYZ (meters)
+    # Height/frequency beeline in Y (plane-seek climb/descend + freefall).
+    world_xyz_vertical: bool = True
+    route_flap_freq: float = DEFAULT_ROUTE_FLAP_FREQ
+    descend_freefall_freq: float = DEFAULT_DESCEND_FREEFALL_FREQ
+    descend_height: float = DEFAULT_DESCEND_HEIGHT
+    descend_freefall_m: float = DEFAULT_DESCEND_FREEFALL_M
+    # Soft-consume intermediate sky ghosts when XZ is close but Y is unreachable above.
+    world_sky_skip_dy: float = DEFAULT_WORLD_SKY_SKIP_DY
     # When hops stall (outdoor rematch / orbit), soft-consume or crawl-escape.
     orbit_stall_ticks: int = DEFAULT_ORBIT_STALL_TICKS
     orbit_force_arrive_m: float = DEFAULT_ORBIT_FORCE_ARRIVE_M
@@ -188,6 +205,8 @@ class RouteHomeState:
     mode: str = "off"  # off | route | handoff | scan
     turn: float | None = None
     forward: float = DEFAULT_FORWARD
+    height: float | None = None
+    frequency: float | None = None
     home_id: int | str | None = None
     next_id: int | str | None = None
     hops_left: int = 0
@@ -205,6 +224,8 @@ class RouteHomeState:
             "mode": self.mode,
             "turn": self.turn,
             "forward": self.forward,
+            "height": self.height,
+            "frequency": self.frequency,
             "home_id": self.home_id,
             "next_id": self.next_id,
             "hops_left": self.hops_left,
@@ -278,10 +299,37 @@ def _fly_pose_from_signals(
     return pos, yaw_f
 
 
-def _xz_dist_sq(a: np.ndarray, b: np.ndarray) -> float:
+def _xyz_dist_sq(a: np.ndarray, b: np.ndarray) -> float:
+    """Full 3D distance² so altitude above a flower is not a false arrival."""
+    dx = float(a[0]) - float(b[0])
+    dy = float(a[1]) - float(b[1])
+    dz = float(a[2]) - float(b[2])
+    return dx * dx + dy * dy + dz * dz
+
+
+def _xz_dist(a: np.ndarray, b: np.ndarray) -> float:
+    """Horizontal distance in the Unity XZ plane."""
     dx = float(a[0]) - float(b[0])
     dz = float(a[2]) - float(b[2])
-    return dx * dx + dz * dz
+    return float(np.sqrt(dx * dx + dz * dz))
+
+
+def height_command_for_world_y(
+    target_y: float,
+    *,
+    stand_y: float = 0.0,
+    max_above: float = MAX_ALTITUDE_ABOVE_STAND,
+    jump_impulse: float = JUMP_IMPULSE_HEIGHT,
+) -> float:
+    """Map a world altitude to the Unity height channel (0.5 + planeT·0.5, clipped).
+
+    Mirrors ``FlyMotorController.HeightCommandForCurrentAltitude`` so route goals
+    plane-seek the remembered checkpoint / home Y.
+    """
+    low_plane = max(float(jump_impulse) * 2.0, 0.025)
+    above = max(0.0, float(target_y) - float(stand_y))
+    plane_t = max(0.0, (above - low_plane) / max(0.01, float(max_above)))
+    return float(np.clip(0.5 + plane_t * 0.5, 0.0, 1.0))
 
 
 def shortest_path_wall_aware(
@@ -844,7 +892,7 @@ class RouteHomeTracker:
         target = _world_xyz_of(store.get(next_id))
         if fly_xyz is None or target is None:
             return None
-        return float(np.sqrt(max(0.0, _xz_dist_sq(fly_xyz, target))))
+        return float(np.sqrt(max(0.0, _xyz_dist_sq(fly_xyz, target))))
 
     def _note_route_progress(self, hops_left: int, dist: float | None) -> None:
         """Count mind ticks with no hop drop / no approach toward the next XYZ."""
@@ -862,6 +910,7 @@ class RouteHomeTracker:
 
     def _begin_orbit_escape(
         self,
+        store: PlaceGraphStore,
         signals: dict[str, Any],
         *,
         reason: str,
@@ -886,6 +935,7 @@ class RouteHomeTracker:
             self._orbit_escape_count = 0
             reason = "orbit_clear"
         return self._emit_orbit_escape(
+            store,
             signals,
             reason=reason,
             home_id=home_id,
@@ -899,8 +949,34 @@ class RouteHomeTracker:
             home_reason=home_reason,
         )
 
+    def _descend_toward_home_fallback(
+        self,
+        store: PlaceGraphStore | None,
+        home_id: int | str | None,
+        signals: dict[str, Any],
+    ) -> tuple[float | None, float | None]:
+        """When next hop has no XYZ, still descend via height/freq if home is far below."""
+        if not bool(self.config.world_steer) or not bool(self.config.world_xyz_vertical):
+            return None, None
+        if store is None or home_id is None:
+            return None, None
+        fly_xyz, _ = _fly_pose_from_signals(signals)
+        home = _world_xyz_of(store.get(home_id))
+        if fly_xyz is None or home is None:
+            return None, None
+        freefall_m = max(0.0, float(self.config.descend_freefall_m))
+        dy = float(home[1]) - float(fly_xyz[1])
+        if dy > -freefall_m:
+            return None, None
+        stand_y = float(signals.get("stand_altitude", signals.get("flight_floor_y", 0.0)) or 0.0)
+        height = height_command_for_world_y(float(home[1]), stand_y=stand_y)
+        height = float(min(height, float(np.clip(float(self.config.descend_height), 0.0, 0.45))))
+        frequency = float(np.clip(float(self.config.descend_freefall_freq), 0.0, 1.0))
+        return height, frequency
+
     def _emit_orbit_escape(
         self,
+        store: PlaceGraphStore,
         signals: dict[str, Any],
         *,
         reason: str,
@@ -926,11 +1002,24 @@ class RouteHomeTracker:
         else:
             turn = 0.0
         forward = float(np.clip(float(self.config.orbit_escape_forward), 0.0, 1.0))
+        height: float | None = None
+        frequency: float | None = None
         mode = "off" if reason == "orbit_clear" else "route"
+        if mode == "route" and next_id is not None:
+            vertical = self._world_vertical_to_place(store, next_id, home_id, signals)
+            if vertical is not None:
+                height, frequency, forward_scale = vertical
+                forward = float(np.clip(forward * forward_scale, 0.0, 1.0))
+            else:
+                height, frequency = self._descend_toward_home_fallback(
+                    store, home_id, signals
+                )
         self._state = RouteHomeState(
             mode=mode,
             turn=turn if mode == "route" else None,
             forward=forward if mode == "route" else 0.0,
+            height=height,
+            frequency=frequency,
             home_id=None if reason == "orbit_clear" else home_id,
             next_id=next_id if mode == "route" else None,
             hops_left=hops_left if mode == "route" else 0,
@@ -1083,7 +1172,7 @@ class RouteHomeTracker:
             target = _world_xyz_of(store.get(pid))
             if target is None:
                 continue
-            dist = _xz_dist_sq(fly_xyz, target)
+            dist = _xyz_dist_sq(fly_xyz, target)
             if dist < best_d:
                 best_d = dist
                 best_i = i
@@ -1109,13 +1198,18 @@ class RouteHomeTracker:
         """Consume path nodes as checkpoints via place match or world proximity.
 
         New outdoor place ids used to force a full replan (hops climbed forever).
-        Arriving within ``world_arrive_m`` of the next remembered XYZ advances
-        even when the matcher minted a fresh place node.
+        Arriving within ``world_arrive_m`` of the next remembered XYZ (full 3D)
+        advances even when the matcher minted a fresh place node. XZ-only would
+        false-arrive while hovering high over a flower — except unreachable
+        intermediate sky ghosts (checkpoint far above the fly) which soft-consume
+        when XZ is already within the arrive radius.
         """
         if len(path) < 2:
             return list(path), list(hops)
         fly_xyz, _ = _fly_pose_from_signals(signals)
-        arrive_sq = float(self.config.world_arrive_m) ** 2
+        arrive_m = float(self.config.world_arrive_m)
+        arrive_sq = arrive_m**2
+        sky_skip = max(0.0, float(self.config.world_sky_skip_dy))
         out_path = list(path)
         out_hops = list(hops)
         # Cap pops so a bad radius cannot wipe the whole route in one tick.
@@ -1124,10 +1218,21 @@ class RouteHomeTracker:
                 break
             next_id = out_path[1]
             arrived = str(current_id) == str(next_id)
+            hops_after = max(0, len(out_path) - 2)
             if not arrived and fly_xyz is not None and bool(self.config.world_steer):
                 target = _world_xyz_of(store.get(next_id))
-                if target is not None and _xz_dist_sq(fly_xyz, target) <= arrive_sq:
-                    arrived = True
+                if target is not None:
+                    if _xyz_dist_sq(fly_xyz, target) <= arrive_sq:
+                        arrived = True
+                    elif (
+                        hops_after >= 1
+                        and sky_skip > 0.0
+                        and float(target[1]) > float(fly_xyz[1]) + sky_skip
+                        and _xz_dist(fly_xyz, target) <= arrive_m
+                    ):
+                        # Airborne explore node above the fly — cannot climb there via
+                        # the clipped height channel; skip once XZ is aligned.
+                        arrived = True
             if not arrived:
                 break
             out_path = out_path[1:]
@@ -1569,9 +1674,8 @@ class RouteHomeTracker:
         target = _world_xyz_of(store.get(place_id))
         if target is None:
             return None
-        dx = float(target[0] - fly_xyz[0])
-        dz = float(target[2] - fly_xyz[2])
-        if dx * dx + dz * dz <= float(self.config.world_arrive_m) ** 2:
+        # Arrive in full XYZ; yaw steering below still uses the XZ plane.
+        if _xyz_dist_sq(fly_xyz, target) <= float(self.config.world_arrive_m) ** 2:
             return 0.0
         return world_bearing_turn(
             fly_xyz,
@@ -1579,6 +1683,89 @@ class RouteHomeTracker:
             target,
             gain=float(self.config.world_steer_gain),
         )
+
+    def _vertical_target_y(
+        self,
+        store: PlaceGraphStore,
+        next_id: int | str,
+        home_id: int | str | None,
+        fly_xyz: np.ndarray,
+    ) -> float | None:
+        """World Y to seek: next checkpoint, or home Y when next is an unreachable sky ghost.
+
+        Low-energy return must not cruise at elevated intermediate altitudes when food
+        home is substantially below — drop toward home Y while XZ still tracks the hop.
+        """
+        fy = float(fly_xyz[1])
+        home = _world_xyz_of(store.get(home_id)) if home_id is not None else None
+        home_y = float(home[1]) if home is not None else None
+        sky_skip = max(0.0, float(self.config.world_sky_skip_dy))
+        freefall_m = max(0.0, float(self.config.descend_freefall_m))
+
+        target = _world_xyz_of(store.get(next_id))
+        if target is None:
+            # No mapped next hop: still freefall toward home when far above it.
+            if home_y is not None and home_y <= fy - freefall_m:
+                return home_y
+            return None
+        ty = float(target[1])
+        # Food far below: drop toward home Y even when the next hop was
+        # rewritten up to the fly's own altitude (the live-pose ratchet).
+        if home_y is not None and freefall_m > 0.0 and home_y <= fy - freefall_m:
+            return home_y
+        if sky_skip > 0.0 and ty > fy + sky_skip:
+            if home_y is not None:
+                return home_y
+            return fy
+        return ty
+
+    def _world_vertical_to_place(
+        self,
+        store: PlaceGraphStore,
+        next_id: int | str,
+        home_id: int | str | None,
+        signals: dict[str, Any],
+    ) -> tuple[float, float, float] | None:
+        """Return ``(height, frequency, forward_scale)`` for XYZ altitude beeline.
+
+        ``forward_scale`` ∈ (0, 1] slows planar crawl when most of the error is vertical
+        so the fly drops/climbs instead of racing past the checkpoint in XZ.
+        Large drops use low height + enough flap for plane-seek (channels 2/3 only).
+        """
+        if not bool(self.config.world_steer) or not bool(self.config.world_xyz_vertical):
+            return None
+        fly_xyz, _ = _fly_pose_from_signals(signals)
+        if fly_xyz is None:
+            return None
+        target = _world_xyz_of(store.get(next_id))
+        if target is None:
+            return None
+        target_y = self._vertical_target_y(store, next_id, home_id, fly_xyz)
+        if target_y is None:
+            return None
+        stand_y = float(signals.get("stand_altitude", signals.get("flight_floor_y", 0.0)) or 0.0)
+        height = height_command_for_world_y(target_y, stand_y=stand_y)
+        dy = float(target_y) - float(fly_xyz[1])
+        freefall_m = max(0.0, float(self.config.descend_freefall_m))
+        if dy <= -freefall_m:
+            # Large drop: low height plane + flap so Unity plane-seek pulls down.
+            frequency = float(np.clip(float(self.config.descend_freefall_freq), 0.0, 1.0))
+            height = float(
+                min(height, float(np.clip(float(self.config.descend_height), 0.0, 0.45)))
+            )
+        elif abs(dy) >= 0.02:
+            frequency = float(np.clip(float(self.config.route_flap_freq), LAND_LIFT_THRESHOLD, 1.0))
+        else:
+            frequency = float(np.clip(float(self.config.route_flap_freq), 0.0, 1.0))
+        horiz = _xz_dist(fly_xyz, target)
+        vert = abs(dy)
+        denom = horiz + 0.5 * vert
+        forward_scale = 1.0 if denom <= 1e-6 else float(np.clip(horiz / denom, 0.15, 1.0))
+        # Walk plane only. height>0.5 is intentional flight: Unity adds climb
+        # thrust, the body rises, and the next place write stores a higher Y.
+        # Hungry return glides/falls (descend_height already ≤ 0.45).
+        height = float(min(height, 0.5))
+        return height, frequency, forward_scale
 
     def _steer_for_hop(
         self,
@@ -1798,6 +1985,7 @@ class RouteHomeTracker:
         # Finish an in-progress orbit crawl before re-arming a hard commit turn.
         if self._orbit_escape_ticks_left > 0:
             return self._emit_orbit_escape(
+                store,
                 signals,
                 reason="orbit_escape",
                 home_id=home_id,
@@ -1845,6 +2033,7 @@ class RouteHomeTracker:
                 dist = self._next_checkpoint_dist(store, next_id, signals)
             else:
                 return self._begin_orbit_escape(
+                    store,
                     signals,
                     reason="orbit_escape",
                     home_id=home_id,
@@ -1899,10 +2088,22 @@ class RouteHomeTracker:
         )
         turn = self._commit_turn(turn, hops_left=hops_left)
         forward = self._route_forward(turn, smell_delta=smell_delta)
+        height: float | None = None
+        frequency: float | None = None
+        vertical = self._world_vertical_to_place(store, next_id, home_id, signals)
+        if vertical is not None:
+            height, frequency, forward_scale = vertical
+            forward = float(np.clip(forward * forward_scale, 0.0, 1.0))
+        else:
+            height, frequency = self._descend_toward_home_fallback(
+                store, home_id, signals
+            )
         self._state = RouteHomeState(
             mode="route",
             turn=turn,
             forward=forward,
+            height=height,
+            frequency=frequency,
             home_id=home_id,
             next_id=next_id,
             hops_left=hops_left,

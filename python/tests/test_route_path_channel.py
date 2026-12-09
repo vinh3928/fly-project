@@ -17,6 +17,7 @@ from flybrain.debug.route_path_channel import (
     PROTOCOL_VERSION,
     ROUTE_PATH_CHANNEL_ID,
     RoutePathDebugChannel,
+    anchor_place_xyz,
     build_graph_snapshot,
     mode_from_route,
     pack_graph_message,
@@ -108,6 +109,27 @@ def test_send_route_queues_packed_floats() -> None:
     assert parsed["mode"] == MODE_SCAN
     assert len(parsed["points"]) == 1
     np.testing.assert_allclose(parsed["points"][0], (0.05, 0.02, 0.05), atol=1e-6)
+
+
+def test_anchor_place_xyz_holds_altitude_across_airborne_jump() -> None:
+    grounded = anchor_place_xyz(None, [1.0, 0.02, 2.0])
+    np.testing.assert_allclose(grounded, [1.0, 0.02, 2.0], atol=1e-6)
+    nudged = anchor_place_xyz(grounded, [1.2, 0.04, 2.1])
+    np.testing.assert_allclose(nudged, [1.2, 0.04, 2.1], atol=1e-6)
+    held = anchor_place_xyz(nudged, [1.5, 3.0, 2.4])
+    np.testing.assert_allclose(held, [1.5, 0.04, 2.4], atol=1e-6)
+    # A big drop is also an airborne pass — do not drag the perch down.
+    still = anchor_place_xyz(held, [1.6, -1.0, 2.5])
+    np.testing.assert_allclose(still, [1.6, 0.04, 2.5], atol=1e-6)
+
+
+def test_record_place_pose_does_not_ratchet_altitude() -> None:
+    ch = RoutePathDebugChannel()
+    ch.record_place_pose("home", np.asarray([0.0, 0.02, 0.0], dtype=np.float32))
+    ch.record_place_pose("home", np.asarray([0.1, 1.4, 0.2], dtype=np.float32))
+    pose = ch.pose_for("home")
+    assert pose is not None
+    np.testing.assert_allclose(pose, [0.1, 0.02, 0.2], atol=1e-6)
 
 
 def test_clear_resets_poses() -> None:

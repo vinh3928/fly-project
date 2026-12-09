@@ -3,38 +3,20 @@ using UnityEngine;
 namespace FlySimulation.Fly.Body
 {
     /// <summary>
-    /// Keeps the fly upright and planted on the floor for Phase 2 hybrid locomotion.
-    /// Visual legs animate; root rigidbody carries the body (no foot ground-reaction yet).
+    /// Keeps the fly upright. Altitude is owned by <c>FlyMotorController</c>, which
+    /// plants grounded steps on the rigid surface under the body.
     /// </summary>
     public sealed class BalanceController : MonoBehaviour
     {
         [SerializeField] private Rigidbody target;
         [SerializeField] private float uprightStrength = 80f;
         [SerializeField] private float uprightDamping = 12f;
-        [SerializeField] private float targetHeight = 0.02f;
         [SerializeField] private bool enabledBalance = true;
-        [SerializeField] private bool hardLockHeight = true;
 
         public bool EnabledBalance
         {
             get => enabledBalance;
             set => enabledBalance = value;
-        }
-
-        public float TargetHeight
-        {
-            get => targetHeight;
-            set => targetHeight = Mathf.Max(0.001f, value);
-        }
-
-        /// <summary>
-        /// When true (default), Y is snapped to <see cref="TargetHeight"/>.
-        /// Jump / airborne locomotion clears this until landing.
-        /// </summary>
-        public bool HardLockHeight
-        {
-            get => hardLockHeight;
-            set => hardLockHeight = value;
         }
 
         public void Bind(Rigidbody body)
@@ -55,32 +37,6 @@ namespace FlySimulation.Fly.Body
                 uprightStrength,
                 uprightDamping);
             target.AddTorque(torque, ForceMode.Acceleration);
-
-            if (hardLockHeight)
-            {
-                ClampToTargetHeight();
-            }
-            else
-            {
-                Vector3 force = ComputeHeightForce(
-                    target.position.y,
-                    target.linearVelocity.y,
-                    targetHeight,
-                    strength: 120f,
-                    damping: 20f);
-                target.AddForce(force, ForceMode.Acceleration);
-            }
-        }
-
-        private void ClampToTargetHeight()
-        {
-            Vector3 pos = target.position;
-            pos.y = targetHeight;
-            target.position = pos;
-
-            Vector3 vel = target.linearVelocity;
-            vel.y = 0f;
-            target.linearVelocity = vel;
         }
 
         /// <summary>Pure upright PD used by tests and the runtime controller.</summary>
@@ -104,18 +60,6 @@ namespace FlySimulation.Fly.Body
             axis.Normalize();
             float angle = Vector3.Angle(up, Vector3.up) * Mathf.Deg2Rad;
             return axis * (angle * strength) - angularVelocity * damping;
-        }
-
-        /// <summary>Pure vertical spring-damper used by tests and the runtime controller.</summary>
-        public static Vector3 ComputeHeightForce(
-            float positionY,
-            float velocityY,
-            float targetY,
-            float strength,
-            float damping)
-        {
-            float error = targetY - positionY;
-            return Vector3.up * (error * strength - velocityY * damping);
         }
     }
 }

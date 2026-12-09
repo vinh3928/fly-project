@@ -113,7 +113,10 @@ class MotorActController:
         return self._directive
 
     def apply_tick(self, observation: np.ndarray | None = None) -> np.ndarray:
-        """Emit one motor action for the held directive (no replan)."""
-        if self._directive.mode in ("still", "idle"):
-            self.motor.set_goal(STOP_GOAL.copy())
+        """Emit one motor action for the held directive (no replan).
+
+        Do not re-stamp STOP every tick: live sugar/route orient runs after the
+        mind push and must be allowed to own height/frequency (low-E descend).
+        Still/idle goals are installed once in :meth:`push`.
+        """
         return self.motor.act(observation)

@@ -112,6 +112,37 @@ namespace FlySimulation.Tests.EditMode
 
             Object.DestroyImmediate(go);
         }
+
+        [Test]
+        public void StabilizeLocomotionSpin_ClampsYawAndClearsPitchRoll()
+        {
+            var go = new GameObject("fly");
+            var rb = go.AddComponent<Rigidbody>();
+            rb.useGravity = false;
+            var body = go.AddComponent<FlyBodyController>();
+            Phase1TestHelpers.SetPrivate(body, "rootBody", rb);
+            Phase1TestHelpers.SetPrivate(body, "legs", new LegController[0]);
+
+            var config = ExperimentConfiguration.Default();
+            config.LocomotionEnabled = true;
+            body.Configure(config);
+
+            rb.angularVelocity = new Vector3(40f, 90f, -30f);
+            body.StabilizeLocomotionSpin();
+
+            Assert.AreEqual(0f, rb.angularVelocity.x, 1e-5f);
+            Assert.AreEqual(0f, rb.angularVelocity.z, 1e-5f);
+            Assert.AreEqual(
+                FlyBodyController.MaxLocomotionYawSpeed,
+                rb.angularVelocity.y,
+                1e-5f);
+            Assert.Less(
+                rb.angularVelocity.magnitude,
+                50f,
+                "must stay under physics_unstable angular limit");
+
+            Object.DestroyImmediate(go);
+        }
     }
 
     public sealed class ExperimentRecorderTelemetryTests

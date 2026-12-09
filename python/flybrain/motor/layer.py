@@ -64,12 +64,22 @@ def ensure_locomotion_floor(
 
 
 def orient_goal(
-    base: np.ndarray, forward: float, turn: float, proboscis: float | None = None
+    base: np.ndarray,
+    forward: float,
+    turn: float,
+    proboscis: float | None = None,
+    *,
+    height: float | None = None,
+    frequency: float | None = None,
 ) -> np.ndarray:
-    """Replace forward/turn (and optionally proboscis) of ``base``; height/frequency kept."""
+    """Replace forward/turn (and optionally height/frequency/proboscis) of ``base``."""
     g = clip_goal(base)
     g[0] = float(np.clip(forward, -1.0, 1.0))
     g[1] = float(np.clip(turn, -1.0, 1.0))
+    if height is not None:
+        g[2] = float(np.clip(height, 0.0, 1.0))
+    if frequency is not None:
+        g[3] = float(np.clip(frequency, 0.0, 1.0))
     if proboscis is not None:
         g[4] = float(np.clip(proboscis, 0.0, 1.0))
     return g
@@ -158,6 +168,10 @@ class HeuristicMotorTracker:
         # Jump is a one-shot pulse — never smooth it or the Unity trigger never fires.
         if MOTOR_GOAL_DIM > 5:
             self._command[5] = float(target[5])
+        # Height/frequency must snap: route freefall (h≈0.45,f≈0.35) cannot wait
+        # for smoothing while the body is already miles up.
+        self._command[2] = float(target[2])
+        self._command[3] = float(target[3])
         return self._command.copy()
 
 

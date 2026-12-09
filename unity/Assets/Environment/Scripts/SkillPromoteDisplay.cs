@@ -21,6 +21,8 @@ namespace FlySimulation.Environment
     /// </summary>
     [DisallowMultipleComponent]
     [RequireComponent(typeof(Camera))]
+    // Run before FlyMotorController FixedUpdate so teleop SetDive/SetJump land before Tick.
+    [DefaultExecutionOrder(-80)]
     public sealed class SkillPromoteDisplay : MonoBehaviour
     {
         public const string ObjectName = "SkillPromoteDisplay";
@@ -28,6 +30,8 @@ namespace FlySimulation.Environment
         public const KeyCode TestKey = KeyCode.T;
         public const KeyCode DemoRecordKey = KeyCode.R;
         public const KeyCode DemoJumpKey = KeyCode.J;
+        /// <summary>Airborne dive — opposite of J (step plane down + downward pulse).</summary>
+        public const KeyCode DemoDiveKey = KeyCode.K;
         /// <summary>Wingbeat / lift while teaching flight (hold).</summary>
         public const KeyCode DemoFlapKey = KeyCode.LeftShift;
         /// <summary>Climb while teaching flight (R is Record — use E).</summary>
@@ -43,11 +47,11 @@ namespace FlySimulation.Environment
             "T          Test motors\n" +
             "WASD/arrows  Steer\n" +
             "C / Ctrl   Crouch\n" +
-            "J          Takeoff (~1 cm)\n" +
-            "Shift      Flap / hover\n" +
-            "E / Q      Climb / descend\n" +
-            "Space      Proboscis\n" +
-            "Scroll     Climb adjust";
+            "J          Takeoff / Shift+J climb plane\n" +
+            "K          Fall / dive (cuts flap; hold OK)\n" +
+            "Shift      Flap / hover (re-anchors altitude)\n" +
+            "E / Q      Climb / descend (Q no Shift OK)\n" +
+            "Space      Proboscis";
 
         [SerializeField] private Transform target;
         // Portrait framing locked in the fly's local frame (not animated mesh bounds).
@@ -95,15 +99,17 @@ namespace FlySimulation.Environment
         private int _pendingRequestId;
         private float _motorTestRemaining;
         private FlyMotorController _motors;
-        private bool _hadTarget;
         private bool _demoRecording;
         private readonly System.Collections.Generic.List<float> _demoSamples =
             new System.Collections.Generic.List<float>(2048);
         private int _demoRequestId;
         private string _lastDemoAckName = "";
         private float _demoPlaybackGrace;
-        /// <summary>Sticky climb height while recording a fly lesson (E/Q / scroll).</summary>
+        /// <summary>Sticky climb height while recording a fly lesson (E/Q).</summary>
         private float _demoTeachHeight = 0.55f;
+        /// <summary>Soft cap so E / Shift+J cannot leave a sky target that forces endless climb.</summary>
+        public const float DemoTeachHeightMax = 2.5f;
+        private bool _flapWasHeld;
         // Sampled in Update (Input is per-frame); applied in FixedUpdate.
         private float _teleopForward;
         private float _teleopTurn;
@@ -111,6 +117,9 @@ namespace FlySimulation.Environment
         private float _teleopFrequency = 0.45f;
         private float _teleopProboscis;
         private bool _teleopJumpPulse;
+        private bool _teleopDivePulse;
+        /// <summary>Unscaled time until Shift flap is forced off after K (so plane-seek cannot cancel the fall).</summary>
+        private float _diveFlapSuppressUntil;
 
 #if UNITY_MLAGENTS
         private SkillPromoteDebugChannel _channel;
@@ -358,7 +367,6 @@ namespace FlySimulation.Environment
             // Hard-snap every frame to the body local frame so gait/jump/mesh
             // bounds cannot drag the portrait down or off-center.
             SnapToTarget();
-            _hadTarget = true;
         }
 
         private void OnDestroy()
@@ -541,7 +549,6 @@ namespace FlySimulation.Environment
         public void Bind(Transform fly)
         {
             target = fly;
-            _hadTarget = false;
             SnapToTarget();
         }
 
@@ -626,6 +633,7 @@ namespace FlySimulation.Environment
             _demoSamples.Clear();
             _demoRecording = true;
             _demoTeachHeight = 0.55f;
+            _flapWasHeld = false;
             _demoRequestId = _pendingRequestId > 0
                 ? _pendingRequestId
                 : Mathf.Max(1, (int)(Time.realtimeSinceStartup * 1000f) & 0x7fffffff);
@@ -658,6 +666,7 @@ namespace FlySimulation.Environment
                 _motors.SetHighLevelCommands(0f, 0f, 0.5f, 0.5f);
                 _motors.SetProboscisExtension(0f);
                 _motors.SetJump(0f);
+                _motors.SetDive(0f);
             }
 
 #if UNITY_MLAGENTS
@@ -739,18 +748,40 @@ namespace FlySimulation.Environment
             bool flap = Input.GetKey(DemoFlapKey);
             bool airborne = _motors.IsAirborne;
 
-            // E/Q or mouse wheel adjust sticky teach height (R is Record — do not reuse).
-            float scroll = Input.mouseScrollDelta.y;
-            float dt = Time.unscaledDeltaTime;
-            if (Input.GetKey(DemoClimbKey) || scroll > 0.01f)
+            // Pressing Shift while airborne re-anchors hover to *current* altitude.
+            // Otherwise a leftover Shift+J / E teach height keeps seeking the sky.
+            if (flap && !_flapWasHeld && airborne)
             {
-                _demoTeachHeight = Mathf.Clamp01(_demoTeachHeight + 0.35f * dt
-                    + Mathf.Max(0f, scroll) * 0.05f);
+                _demoTeachHeight = Mathf.Clamp(
+                    _motors.HeightCommandForCurrentAltitude(),
+                    0.05f,
+                    DemoTeachHeightMax);
             }
-            else if (Input.GetKey(DemoDescendKey) || scroll < -0.01f)
+
+            _flapWasHeld = flap;
+
+            // E/Q adjust sticky teach height (R is Record — do not reuse).
+            // Works while airborne even without Shift so Q can fly down.
+            // No mouse/trackpad scroll — accidental deltas were bumping climb.
+            float dt = Time.unscaledDeltaTime;
+            if (Input.GetKey(DemoClimbKey))
             {
-                _demoTeachHeight = Mathf.Clamp01(_demoTeachHeight - 0.35f * dt
-                    + Mathf.Min(0f, scroll) * 0.05f);
+                _demoTeachHeight = Mathf.Clamp(
+                    _demoTeachHeight + 0.45f * dt,
+                    0.05f,
+                    DemoTeachHeightMax);
+            }
+            else if (Input.GetKey(DemoDescendKey))
+            {
+                _demoTeachHeight = Mathf.Clamp(
+                    _demoTeachHeight - 0.55f * dt,
+                    0.05f,
+                    DemoTeachHeightMax);
+            }
+            else if (airborne && !flap)
+            {
+                // Release Shift → drift down toward a landing plane (Q/K still faster).
+                _demoTeachHeight = Mathf.MoveTowards(_demoTeachHeight, 0.32f, 0.25f * dt);
             }
 
             float height;
@@ -758,13 +789,10 @@ namespace FlySimulation.Environment
             {
                 height = 0.22f;
             }
-            else if (flap)
+            else if (flap || airborne)
             {
-                height = Mathf.Clamp(_demoTeachHeight, 0.2f, 1f);
-            }
-            else if (airborne)
-            {
-                height = 0.5f;
+                // Airborne keeps teach height so Q can descend without holding Shift.
+                height = Mathf.Max(0.05f, _demoTeachHeight);
             }
             else
             {
@@ -776,13 +804,29 @@ namespace FlySimulation.Environment
             {
                 frequency = 0.9f;
             }
-            else if (!airborne && (Mathf.Abs(forward) > 0.05f || Mathf.Abs(turn) > 0.05f))
+            else if (airborne)
+            {
+                // Glide: constant mid flap below landLiftThreshold — no plane-seek climb.
+                frequency = 0.5f;
+            }
+            else if (Mathf.Abs(forward) > 0.05f || Mathf.Abs(turn) > 0.05f)
             {
                 frequency = 0.85f;
             }
             else
             {
                 frequency = 0.45f;
+            }
+
+            // K held or post-tap suppress: cut lift below land threshold so Shift cannot
+            // re-arm plane-seek and cancel the fall.
+            bool diveHeld = Input.GetKey(DemoDiveKey);
+            bool diveSuppress = diveHeld || Time.unscaledTime < _diveFlapSuppressUntil;
+            if (diveSuppress && (airborne || flap))
+            {
+                _demoTeachHeight = Mathf.MoveTowards(_demoTeachHeight, 0.18f, 2.5f * dt);
+                height = Mathf.Min(height, _demoTeachHeight);
+                frequency = 0.35f;
             }
 
             _teleopForward = forward;
@@ -794,6 +838,46 @@ namespace FlySimulation.Environment
             if (Input.GetKeyDown(DemoJumpKey))
             {
                 _teleopJumpPulse = true;
+                // Shift+J: each press steps sticky teach height to a higher flight plane.
+                if (flap)
+                {
+                    _demoTeachHeight = Mathf.Clamp(_demoTeachHeight + 0.2f, 0.05f, DemoTeachHeightMax);
+                    _teleopHeight = _demoTeachHeight;
+                }
+            }
+
+            // K = fall: slam plane down, cut flap, hard dive pulse (even while Shift held).
+            if (Input.GetKeyDown(DemoDiveKey))
+            {
+                _diveFlapSuppressUntil = Time.unscaledTime + 0.55f;
+                float currentPlane = airborne
+                    ? _motors.HeightCommandForCurrentAltitude()
+                    : _demoTeachHeight;
+                _demoTeachHeight = Mathf.Clamp(
+                    Mathf.Min(_demoTeachHeight, currentPlane, 0.22f),
+                    0.05f,
+                    DemoTeachHeightMax);
+                _teleopHeight = _demoTeachHeight;
+                _teleopFrequency = 0.35f;
+                if (airborne || flap)
+                {
+                    _teleopDivePulse = true;
+                    // Latch immediately so script-order cannot wipe the pulse before Tick.
+                    _motors.SetDive(1f);
+                }
+
+                if (_hudText != null)
+                {
+                    _hudText.text = airborne
+                        ? "Dive / fall"
+                        : "Dive — take off (J) first";
+                }
+            }
+
+            // Same sticky latch for J (script-order race with motor FixedUpdate).
+            if (_teleopJumpPulse)
+            {
+                _motors.SetJump(1f);
             }
         }
 
@@ -811,12 +895,25 @@ namespace FlySimulation.Environment
             float height = _teleopHeight;
             float frequency = _teleopFrequency;
             float proboscis = _teleopProboscis;
-            float jump = _teleopJumpPulse ? 1f : 0f;
-            _teleopJumpPulse = false;
+            // Sticky pulses: set 1 when latched, never force 0 here. Motor Tick clears
+            // after consuming. Forcing 0 every FixedUpdate lost K/J when the motor
+            // script ran before this display (Unity default order).
+            float jumpSample = 0f;
+            if (_teleopJumpPulse)
+            {
+                _motors.SetJump(1f);
+                jumpSample = 1f;
+                _teleopJumpPulse = false;
+            }
+
+            if (_teleopDivePulse)
+            {
+                _motors.SetDive(1f);
+                _teleopDivePulse = false;
+            }
 
             _motors.SetHighLevelCommands(forward, turn, height, frequency);
             _motors.SetProboscisExtension(proboscis);
-            _motors.SetJump(jump);
 
             int maxSamples = Mathf.Max(8, demoMaxSamples);
             if (_demoSamples.Count / DemoGoalDim >= maxSamples)
@@ -825,12 +922,13 @@ namespace FlySimulation.Environment
                 return;
             }
 
+            // Descend is captured via height/frequency; jump channel stays takeoff-only.
             _demoSamples.Add(forward);
             _demoSamples.Add(turn);
             _demoSamples.Add(height);
             _demoSamples.Add(frequency);
             _demoSamples.Add(proboscis);
-            _demoSamples.Add(jump);
+            _demoSamples.Add(jumpSample);
         }
 
         private void OnDemoAck()

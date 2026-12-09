@@ -78,6 +78,15 @@ namespace FlySimulation.Fly.Body
             hunger = Mathf.Clamp01(1f - energy);
         }
 
+        /// <summary>
+        /// Restore energy after a soft episode restart (e.g. physics_unstable pose reset).
+        /// </summary>
+        public void ForceEnergy(float value)
+        {
+            energy = ClampEnergy(value);
+            hunger = Mathf.Clamp01(1f - energy);
+        }
+
         public static float ClampEnergy(float value)
         {
             return Mathf.Clamp(value, MinEnergy, 1f);

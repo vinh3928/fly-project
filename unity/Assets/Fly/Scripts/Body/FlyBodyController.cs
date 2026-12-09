@@ -6,10 +6,66 @@ namespace FlySimulation.Fly.Body
     /// <summary>
     /// Root rigidbody, center of mass, and body segment references.
     /// </summary>
+    [DefaultExecutionOrder(-40)]
     public sealed class FlyBodyController : MonoBehaviour
     {
+        /// <summary>Yaw clamp so flower-pad contacts cannot trip physics_unstable.</summary>
+        public const float MaxLocomotionYawSpeed = 8f;
         /// <summary>Thorax ground-contact sphere radius (local, at the root origin).</summary>
         public const float GroundRadius = 0.005f;
+
+        /// <summary>
+        /// How far the body origin sits above a surface when the lowest foot sole rests on it.
+        /// The thorax sphere is only a few millimeters; the legs reach much farther down.
+        /// </summary>
+        public float StandClearance()
+        {
+            if (_standClearance > 0f)
+            {
+                return _standClearance;
+            }
+
+            float shell = GroundRadius * Mathf.Max(0.0001f, Mathf.Abs(transform.lossyScale.y));
+            float lowestSole = float.PositiveInfinity;
+            if (legs != null)
+            {
+                for (int i = 0; i < legs.Length; i++)
+                {
+                    Transform foot = legs[i] != null ? legs[i].Foot : null;
+                    if (foot == null)
+                    {
+                        continue;
+                    }
+
+                    float sole = foot.position.y - FootSoleRadius(foot);
+                    if (sole < lowestSole)
+                    {
+                        lowestSole = sole;
+                    }
+                }
+            }
+
+            float clearance = float.IsPositiveInfinity(lowestSole)
+                ? shell
+                : Mathf.Max(shell, transform.position.y - lowestSole);
+            if (!float.IsPositiveInfinity(lowestSole))
+            {
+                _standClearance = clearance;
+            }
+
+            return clearance;
+        }
+
+        private static float FootSoleRadius(Transform foot)
+        {
+            var sphere = foot.GetComponent<SphereCollider>();
+            if (sphere != null)
+            {
+                return Mathf.Abs(sphere.radius * foot.lossyScale.y);
+            }
+
+            return 0.5f * Mathf.Abs(foot.lossyScale.y);
+        }
 
         /// <summary>Head segment center (local); the eyes sit at its center.</summary>
         public static readonly Vector3 HeadCenter = new Vector3(0f, 0f, 0.01f);
@@ -48,6 +104,7 @@ namespace FlySimulation.Fly.Body
 
         private Vector3 _lastSampledPosition;
         private bool _hasSampledPosition;
+        private float _standClearance = -1f;
 
         public float TiltDegrees => Vector3.Angle(transform.up, Vector3.up);
 
@@ -79,7 +136,7 @@ namespace FlySimulation.Fly.Body
                     rootBody.constraints =
                         RigidbodyConstraints.FreezeRotationX |
                         RigidbodyConstraints.FreezeRotationZ;
-                    rootBody.useGravity = false; // height is hard-locked by BalanceController
+                    rootBody.useGravity = false; // motor plants Y on the surface under the feet
                 }
                 else
                 {
@@ -95,7 +152,6 @@ namespace FlySimulation.Fly.Body
             {
                 balance.Bind(rootBody);
                 balance.EnabledBalance = config.LocomotionEnabled;
-                balance.TargetHeight = Mathf.Max(0.005f, config.FlySpawnPosition.y);
             }
         }
 
@@ -117,6 +173,7 @@ namespace FlySimulation.Fly.Body
 
             Physics.SyncTransforms();
             _hasSampledPosition = false;
+            _standClearance = -1f;
             MeasuredVelocity = Vector3.zero;
 
             for (int i = 0; i < legs.Length; i++)
@@ -153,7 +210,26 @@ namespace FlySimulation.Fly.Body
 
         private void FixedUpdate()
         {
+            StabilizeLocomotionSpin();
             SampleVelocity(Time.fixedDeltaTime);
+        }
+
+        /// <summary>
+        /// Kill pitch/roll spin and clamp yaw. Static flower/mesh contacts otherwise inject
+        /// angular spikes that end the episode (<c>angular_speed_exceeded</c>).
+        /// </summary>
+        public void StabilizeLocomotionSpin()
+        {
+            if (!LocomotionEnabled || rootBody == null)
+            {
+                return;
+            }
+
+            Vector3 w = rootBody.angularVelocity;
+            w.x = 0f;
+            w.z = 0f;
+            w.y = Mathf.Clamp(w.y, -MaxLocomotionYawSpeed, MaxLocomotionYawSpeed);
+            rootBody.angularVelocity = w;
         }
 
         /// <summary>Update <see cref="MeasuredVelocity"/>; call once per physics step.</summary>

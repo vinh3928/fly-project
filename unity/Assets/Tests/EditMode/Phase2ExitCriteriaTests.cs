@@ -47,24 +47,24 @@ namespace FlySimulation.Tests.EditMode
         }
 
         [Test]
-        public void HeightForce_PushesUpWhenBelowTarget()
+        public void BalanceUpdate_DoesNotMoveHeight()
         {
-            Vector3 force = BalanceController.ComputeHeightForce(0.01f, 0f, 0.02f, 60f, 12f);
-            Assert.Greater(force.y, 0f);
-        }
-
-        [Test]
-        public void HardLockHeight_PropertyRoundTrips()
-        {
-            var go = new GameObject("BalanceHardLock");
+            var go = new GameObject("BalanceUprightOnly");
             try
             {
+                var rb = go.AddComponent<Rigidbody>();
+                rb.useGravity = false;
+                rb.isKinematic = false;
+                go.transform.position = new Vector3(0f, 0.05f, 0f);
+                rb.position = go.transform.position;
+                rb.linearVelocity = Vector3.zero;
                 var balance = go.AddComponent<BalanceController>();
-                Assert.IsTrue(balance.HardLockHeight);
-                balance.HardLockHeight = false;
-                Assert.IsFalse(balance.HardLockHeight);
-                balance.HardLockHeight = true;
-                Assert.IsTrue(balance.HardLockHeight);
+                balance.Bind(rb);
+
+                balance.FixedBalanceUpdate();
+                Assert.AreEqual(0.05f, rb.position.y, 1e-5f,
+                    "balance keeps the body upright and must not snap Y");
+                Assert.AreEqual(0f, rb.linearVelocity.y, 1e-5f);
             }
             finally
             {
@@ -141,8 +141,36 @@ namespace FlySimulation.Tests.EditMode
             }
 
             Assert.Less(fixture.Body.TiltDegrees, Phase2ExitCriteria.RecoveryMaxTiltDegrees);
-            // Standing target height is 0.02; allow equality (float) and reject floor fall-through.
-            Assert.GreaterOrEqual(fixture.Body.RootBody.position.y, 0.015f);
+            // No legs in this fixture: thorax sphere sits on the floor, and it does not climb.
+            float y = fixture.Body.RootBody.position.y;
+            Assert.GreaterOrEqual(y, 0.004f);
+            Assert.Less(y, 0.02f);
+        }
+
+        [Test]
+        public void Stand_RaisesBodySoFootSoleRestsOnFloor()
+        {
+            using var fixture = new LocomotionFixture();
+            var legGo = new GameObject("leg");
+            legGo.transform.SetParent(fixture.Fly.transform, false);
+            var leg = legGo.AddComponent<LegController>();
+            var foot = new GameObject("foot");
+            foot.transform.SetParent(legGo.transform, false);
+            foot.transform.localPosition = new Vector3(0f, -0.03f, 0f);
+            foot.transform.localScale = Vector3.one * 0.005f;
+            var sphere = foot.AddComponent<SphereCollider>();
+            sphere.radius = 0.5f;
+            sphere.isTrigger = true;
+            Phase2TestHelpers.SetPrivate(leg, "foot", foot.transform);
+            Phase2TestHelpers.SetPrivate(fixture.Body, "legs", new[] { leg });
+            Physics.SyncTransforms();
+
+            float clearance = fixture.Body.StandClearance();
+            Assert.Greater(clearance, 0.03f, "clearance must include the leg drop, not just the thorax sphere");
+
+            fixture.Motors.Tick(0.02f);
+            Assert.AreEqual(clearance, fixture.Body.RootBody.position.y, 0.002f,
+                "body origin should sit high enough that the foot sole meets the floor");
         }
 
         [Test]
@@ -267,7 +295,6 @@ namespace FlySimulation.Tests.EditMode
 
             var balance = Fly.AddComponent<BalanceController>();
             balance.Bind(rb);
-            balance.TargetHeight = 0.02f;
             Body.BindBalance(balance);
 
             var config = ExperimentConfiguration.Default();

@@ -83,8 +83,12 @@ namespace FlySimulation.Environment
         public const int FlowerCount = 36;
         public const float FlowerMinHeight = 0.12f;
         public const float FlowerMaxHeight = 0.35f;
-        public const float FlowerMinHeadWidth = 0.025f;
-        public const float FlowerMaxHeadWidth = 0.05f;
+        /// <summary>
+        /// Bloom diameter (meters). Sized so a ~1 cm fly can walk the disc and stand on
+        /// the sugar-nectar center (was 2.5–5 cm — too small to walk).
+        /// </summary>
+        public const float FlowerMinHeadWidth = 0.14f;
+        public const float FlowerMaxHeadWidth = 0.26f;
         public const int FlowerVariants = 5;
 
         public const int TreeCount = 16;

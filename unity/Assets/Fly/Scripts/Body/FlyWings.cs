@@ -48,7 +48,7 @@ namespace FlySimulation.Fly.Body
         {
             if (_wingMaterial != null)
             {
-                Destroy(_wingMaterial);
+                SafeDestroy(_wingMaterial);
                 _wingMaterial = null;
             }
         }
@@ -126,7 +126,7 @@ namespace FlySimulation.Fly.Body
             {
                 var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 cube.name = "Mesh";
-                Object.Destroy(cube.GetComponent<Collider>());
+                SafeDestroy(cube.GetComponent<Collider>());
                 mesh = cube.transform;
                 mesh.SetParent(pivot, false);
                 mesh.localPosition = new Vector3(isLeft ? -wingScale.x * 0.45f : wingScale.x * 0.45f, 0f, 0f);
@@ -140,6 +140,24 @@ namespace FlySimulation.Fly.Body
             }
 
             return pivot;
+        }
+
+
+        private static void SafeDestroy(Object obj)
+        {
+            if (obj == null)
+            {
+                return;
+            }
+
+            if (Application.isPlaying)
+            {
+                Object.Destroy(obj);
+            }
+            else
+            {
+                Object.DestroyImmediate(obj);
+            }
         }
 
         private Material WingMaterial()

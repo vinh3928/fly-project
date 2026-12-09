@@ -277,27 +277,41 @@ namespace FlySimulation.Environment
         {
             float height = placement.Height;
             float head = placement.Width;
-            float stemDiameter = Mathf.Max(0.002f, head * 0.08f);
+            float stemDiameter = Mathf.Max(0.008f, head * 0.06f);
 
             var stem = Primitive(PrimitiveType.Cylinder, "Stem", flower.transform, assets.Stem, keepCollider: true);
             stem.transform.localPosition = new Vector3(0f, height * 0.5f, 0f);
             stem.transform.localScale = new Vector3(stemDiameter, height * 0.5f, stemDiameter);
             AddNeutralSurface(stem);
 
-            float center = head * 0.35f;
-            var disc = Primitive(PrimitiveType.Sphere, "Center", flower.transform, assets.FlowerCenter, keepCollider: false);
+            // Flat cylinder nectar pad — walkable, low torque (spheres were spinning the fly).
+            float center = head * 0.55f;
+            float padThickness = Mathf.Max(0.006f, head * 0.03f);
+            var disc = Primitive(PrimitiveType.Cylinder, "Center", flower.transform, assets.FlowerCenter, keepCollider: true);
             disc.transform.localPosition = new Vector3(0f, height, 0f);
-            disc.transform.localScale = new Vector3(center, center * 0.5f, center);
+            // Unity cylinder height is 2 units; scale.y is half-extent.
+            disc.transform.localScale = new Vector3(center, padThickness * 0.5f, center);
+            ApplyFlowerPadPhysics(disc);
+            TrySetTag(disc, "ChemicalSource");
+            var centerSugar = disc.AddComponent<ChemicalSource>();
+            centerSugar.Configure(
+                ChemicalSource.SourceType.Sugar,
+                sourceStrength: 1f,
+                sourceSpread: ExperimentConfiguration.SugarPlumeRadius,
+                sourceEdgeFraction: ExperimentConfiguration.SugarPlumeEdgeFraction);
+            EnsureSurface(disc, new ChemicalChannels { Sugar = 1f });
 
-            float petalLength = head * 0.5f;
+            // Petals are decoration only — overlapping sphere colliders caused angular spikes while eating.
+            float petalLength = head * 0.48f;
             Material petal = Pick(assets.Petals, placement.Variant);
             for (int i = 0; i < PetalsPerFlower; i++)
             {
                 var leaf = Primitive(PrimitiveType.Sphere, $"Petal_{i}", flower.transform, petal, keepCollider: false);
                 Quaternion around = Quaternion.Euler(0f, i * 360f / PetalsPerFlower, 0f);
                 leaf.transform.localRotation = around;
-                leaf.transform.localPosition = new Vector3(0f, height, 0f) + around * Vector3.forward * (petalLength * 0.5f + center * 0.25f);
-                leaf.transform.localScale = new Vector3(petalLength * 0.4f, petalLength * 0.08f, petalLength);
+                leaf.transform.localPosition = new Vector3(0f, height, 0f)
+                    + around * Vector3.forward * (petalLength * 0.42f + center * 0.22f);
+                leaf.transform.localScale = new Vector3(petalLength * 0.45f, petalLength * 0.06f, petalLength);
             }
         }
 
@@ -380,6 +394,54 @@ namespace FlySimulation.Environment
         private static void AddNeutralSurface(GameObject go)
         {
             go.AddComponent<SurfaceChemistry>().SetChannels(ChemicalChannels.Zero);
+        }
+
+        private static PhysicsMaterial _flowerPadMaterial;
+
+        private static void ApplyFlowerPadPhysics(GameObject pad)
+        {
+            var col = pad.GetComponent<Collider>();
+            if (col == null)
+            {
+                return;
+            }
+
+            if (_flowerPadMaterial == null)
+            {
+                _flowerPadMaterial = new PhysicsMaterial("FlowerNectarPad")
+                {
+                    bounciness = 0f,
+                    dynamicFriction = 0.85f,
+                    staticFriction = 0.9f,
+                    frictionCombine = PhysicsMaterialCombine.Maximum,
+                    bounceCombine = PhysicsMaterialCombine.Minimum,
+                };
+            }
+
+            col.sharedMaterial = _flowerPadMaterial;
+        }
+
+        private static void EnsureSurface(GameObject go, ChemicalChannels channels)
+        {
+            var surface = go.GetComponent<SurfaceChemistry>();
+            if (surface == null)
+            {
+                surface = go.AddComponent<SurfaceChemistry>();
+            }
+
+            surface.SetChannels(channels);
+        }
+
+        private static void TrySetTag(GameObject go, string tag)
+        {
+            try
+            {
+                go.tag = tag;
+            }
+            catch (UnityException)
+            {
+                // Tag may be absent in lightweight test scenes.
+            }
         }
     }
 }

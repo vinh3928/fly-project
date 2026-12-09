@@ -204,6 +204,10 @@ def format_live_step_log(
             search_s += f",{mode}=[{float(orient[0]):+.2f},{float(orient[1]):+.2f}"
             if len(orient) > 2:
                 search_s += f",p{float(orient[2]):.1f}"
+            if len(orient) > 3:
+                search_s += f",h{float(orient[3]):.2f}"
+            if len(orient) > 4:
+                search_s += f",f{float(orient[4]):.2f}"
             search_s += "]"
         sniff_s = (
             f" sniff(sugar={float(sugar_smell):.3f}"
@@ -1916,6 +1920,10 @@ class LiveMindPipeline:
             return False
         if self._interrupt_pending or self._father_waiting:
             return False
+        # Low-E route home / freefall must own motors — climb demos must not preempt descend.
+        route = self.route_home.state
+        if route.active and route.turn is not None:
+            return False
         gate_vals = signals_for_gate(signals, affect)
         gate = babble_gate(
             config=self.skill_cortex_config.babble,
@@ -3493,10 +3501,22 @@ class LiveMindPipeline:
             if self._orient_base is None:
                 self._orient_base = self.motor.goal.copy()
             self.motor.set_goal(
-                orient_goal(self._orient_base, float(route.forward), float(route.turn), 0.0),
+                orient_goal(
+                    self._orient_base,
+                    float(route.forward),
+                    float(route.turn),
+                    0.0,
+                    height=route.height,
+                    frequency=route.frequency,
+                ),
                 allow_pivot=True,
             )
-            info["route_home_orient"] = [float(route.forward), float(route.turn), 0.0]
+            orient = [float(route.forward), float(route.turn), 0.0]
+            if route.height is not None:
+                orient.append(float(route.height))
+            if route.frequency is not None:
+                orient.append(float(route.frequency))
+            info["route_home_orient"] = orient
             info["sugar_orient"] = info["route_home_orient"]
             if route.mode == "scan":
                 info["sugar_orient_mode"] = (
@@ -3648,23 +3668,38 @@ class LiveMindPipeline:
                     pose = pos_fn()
                 except Exception:
                     pose = None
-            self.route_path.record_place_pose(report.place.id, pose)
             if pose is not None:
                 try:
+                    from flybrain.debug.route_path_channel import anchor_place_xyz
+
                     xyz = np.asarray(pose, dtype=np.float32).reshape(-1)
                     if xyz.size >= 3 and np.all(np.isfinite(xyz[:3])):
-                        world = [float(xyz[0]), float(xyz[1]), float(xyz[2])]
+                        # Hold altitude. Copying live Y every tick made the
+                        # matched place (often home) rise with the fly, and
+                        # route-home then plane-sought that moving target.
                         props = dict(report.place.props or {})
+                        stored = props.get("world_xyz")
+                        cached = self.route_path.pose_for(report.place.id)
+                        base = stored if stored is not None else cached
+                        if stored is not None and cached is not None:
+                            base = anchor_place_xyz(stored, cached)
+                        anchored = anchor_place_xyz(base, xyz[:3])
+                        world = [float(anchored[0]), float(anchored[1]), float(anchored[2])]
                         props["world_xyz"] = world
                         report.place.props = props
+                        self.route_path.record_place_pose(report.place.id, anchored)
                         if self.place_graph is not None:
                             self.place_graph.refresh_place(
                                 report.place.id,
                                 report.place.view_vec,
                                 props={"world_xyz": world},
                             )
+                    else:
+                        self.route_path.record_place_pose(report.place.id, pose)
                 except Exception:
-                    pass
+                    self.route_path.record_place_pose(report.place.id, pose)
+            else:
+                self.route_path.record_place_pose(report.place.id, pose)
 
         place_info = report.to_place_info()
         info["place"] = place_info
@@ -4065,6 +4100,10 @@ class LiveMindPipeline:
             signal_payload["route_home_turn"] = float(route.turn)
             signal_payload["route_home_mode"] = route.mode
             signal_payload["route_home_forward"] = float(route.forward)
+            if route.height is not None:
+                signal_payload["route_home_height"] = float(route.height)
+            if route.frequency is not None:
+                signal_payload["route_home_frequency"] = float(route.frequency)
             # Suppress chemotaxis while following the remembered path into the box.
             signal_payload.pop("sugar_search_turn", None)
             signal_payload.pop("sugar_search_mode", None)
@@ -4238,12 +4277,16 @@ class LiveMindPipeline:
             goal = self._apply_active_investigation(goal, info)
             route = self._last_route_home if isinstance(self._last_route_home, dict) else None
             if route and route.get("mode") in ("route", "scan") and route.get("turn") is not None:
-                # Lock motor goal to the remembered path or landmark scan pivot.
+                # Lock motor goal to the remembered path or landmark scan pivot (XYZ).
+                height = route.get("height")
+                frequency = route.get("frequency")
                 goal = orient_goal(
                     goal,
                     float(route.get("forward", 0.55)),
                     float(route["turn"]),
                     0.0,
+                    height=float(height) if height is not None else None,
+                    frequency=float(frequency) if frequency is not None else None,
                 )
                 info["route_home_goal"] = True
                 info["landmark_scan_goal"] = route.get("mode") == "scan"
@@ -4280,8 +4323,17 @@ class LiveMindPipeline:
             escaping = bool(info.get("blocked_escape_goal"))
             # Skill playback owns the bus until done / preempted.
             skill_owns = False
+            route_now = self.route_home.state
+            route_descend = bool(
+                route_now.active
+                and route_now.height is not None
+                and float(route_now.height) <= 0.45
+            )
             if escaping:
                 self.skill_executor.preempt("blocked_escape")
+                self._finish_skill_episode_if_needed()
+            elif route_descend and self.skill_executor.active:
+                self.skill_executor.preempt("route_descend")
                 self._finish_skill_episode_if_needed()
             else:
                 promoted = self._lookup_promoted_skill(str(plan_name or ""))
@@ -4402,6 +4454,15 @@ class LiveMindPipeline:
             self._pending_action = action.copy()
             return action, info
 
+        route_now = self.route_home.state
+        if (
+            self.skill_executor.active
+            and route_now.active
+            and route_now.height is not None
+            and float(route_now.height) <= 0.45
+        ):
+            self.skill_executor.preempt("route_descend")
+            self._finish_skill_episode_if_needed()
         skill_owns = self._tick_skill_executor(info)
         if not skill_owns:
             self._apply_sugar_orient(sensory, info)

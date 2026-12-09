@@ -5,10 +5,17 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+import pytest
 
 from flybrain.memory.place_graph import InMemoryPlaceGraph, observe_place
 from flybrain.phase4 import PATCH_VEC_DIM
-from flybrain.thinking.route_home import RouteHomeConfig, RouteHomeState, RouteHomeTracker
+from flybrain.motor.layer import orient_goal
+from flybrain.thinking.route_home import (
+    RouteHomeConfig,
+    RouteHomeState,
+    RouteHomeTracker,
+    height_command_for_world_y,
+)
 from flybrain.thinking.two_layer_future import cue_turn
 
 
@@ -349,6 +356,298 @@ def test_world_steer_turns_toward_next_place_xyz() -> None:
     assert state.turn is not None and state.turn > 0.5  # right toward mid at +X
 
 
+def test_world_xyz_sets_height_to_descend_toward_lower_checkpoint() -> None:
+    """High fly routing to a ground checkpoint must command descend height/freq."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 0.02, 2.0],
+        },
+    )
+    mid = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 1.0]},
+    )
+    outside = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 0.0]},
+    )
+    g.upsert_adjacent(home.id, mid.id, props={"turn": 0.1})
+    g.upsert_adjacent(mid.id, outside.id, props={"turn": 0.1})
+
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_xyz_vertical=True,
+            min_turn_degrees=0,
+            descend_freefall_m=0.5,
+        ),
+    )
+    tracker._home_place_id = home.id
+    state = tracker.observe(
+        store=g,
+        place=outside,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            # 2 m above the next checkpoint — must freefall / lower height.
+            "fly_xyz": [0.0, 2.0, 0.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert state.mode == "route"
+    assert state.next_id == mid.id
+    assert state.height is not None and state.height <= 0.45
+    # Plane-seek flap (≥ land threshold) — channels 2/3 only, no dive.
+    assert state.frequency is not None and state.frequency >= 0.55
+    want = height_command_for_world_y(0.02)
+    assert state.height <= want + 1e-5
+
+
+def test_elevated_intermediate_descends_toward_ground_home() -> None:
+    """Sky-level mid hops must not hold altitude when food home is far below."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 0.02, 2.0],
+        },
+    )
+    mid = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 6.9, 1.0]},
+    )
+    start = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 6.95, 0.0]},
+    )
+    g.upsert_adjacent(home.id, mid.id, props={"turn": 0.1})
+    g.upsert_adjacent(mid.id, start.id, props={"turn": 0.1})
+
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_xyz_vertical=True,
+            min_turn_degrees=0,
+            descend_freefall_m=0.5,
+        ),
+    )
+    tracker._home_place_id = home.id
+    state = tracker.observe(
+        store=g,
+        place=start,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            "fly_xyz": [0.0, 6.95, 0.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert state.mode == "route"
+    assert state.height is not None and state.height <= 0.45
+    assert state.frequency is not None and state.frequency >= 0.55
+
+
+def test_ratcheted_checkpoint_still_descends_to_ground_home() -> None:
+    """A hop whose Y was copied from the airborne fly must not hold that altitude."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 0.02, 2.0],
+        },
+    )
+    mid = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 3.0, 1.0]},
+    )
+    start = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 3.0, 0.0]},
+    )
+    g.upsert_adjacent(home.id, mid.id, props={"turn": 0.1})
+    g.upsert_adjacent(mid.id, start.id, props={"turn": 0.1})
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_xyz_vertical=True,
+            min_turn_degrees=0,
+            descend_freefall_m=0.5,
+        ),
+    )
+    tracker._home_place_id = home.id
+    state = tracker.observe(
+        store=g,
+        place=start,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            "fly_xyz": [0.0, 3.0, 0.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert state.mode == "route"
+    assert state.height is not None and state.height <= 0.45
+    assert state.frequency is not None and state.frequency >= 0.55
+
+
+def test_level_sky_anchor_does_not_command_climb() -> None:
+    """Home and hop already stored at the fly's altitude must stay on the walk plane.
+
+    height>0.5 arms Unity climb thrust, which raises the body and the next
+    place write, so the target keeps incrementing.
+    """
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 3.0, 2.0],
+        },
+    )
+    mid = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 3.0, 1.0]},
+    )
+    start = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 3.0, 0.0]},
+    )
+    g.upsert_adjacent(home.id, mid.id, props={"turn": 0.1})
+    g.upsert_adjacent(mid.id, start.id, props={"turn": 0.1})
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_xyz_vertical=True,
+            min_turn_degrees=0,
+        ),
+    )
+    tracker._home_place_id = home.id
+    state = tracker.observe(
+        store=g,
+        place=start,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            "fly_xyz": [0.0, 3.0, 0.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert state.mode == "route"
+    assert state.height is not None and state.height <= 0.5
+
+
+def test_world_xyz_orient_goal_applies_route_height() -> None:
+    base = np.asarray([0.25, 0.0, 0.5, 0.45, 0.9, 0.0], dtype=np.float32)
+    g = orient_goal(base, 0.55, 0.2, 0.0, height=0.35, frequency=0.35)
+    assert float(g[0]) == pytest.approx(0.55)
+    assert float(g[1]) == pytest.approx(0.2)
+    assert float(g[2]) == pytest.approx(0.35)
+    assert float(g[3]) == pytest.approx(0.35)
+    assert float(g[4]) == pytest.approx(0.0)
+
+
+def test_sky_intermediate_soft_consumes_when_xz_aligned() -> None:
+    """Unreachable airborne mid hop is skipped once XZ is within arrive radius."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 0.02, 2.0],
+        },
+    )
+    sky = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 5.0, 1.0]},
+    )
+    start = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 0.0]},
+    )
+    g.upsert_adjacent(home.id, sky.id, props={"turn": 0.1})
+    g.upsert_adjacent(sky.id, start.id, props={"turn": 0.1})
+
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_arrive_m=0.15,
+            world_sky_skip_dy=0.5,
+            min_turn_degrees=0,
+        ),
+    )
+    tracker._home_place_id = home.id
+    first = tracker.observe(
+        store=g,
+        place=start,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            "fly_xyz": [0.0, 0.02, 0.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert first.mode == "route"
+    assert first.next_id == sky.id
+    assert first.hops_left == 2
+
+    # Under the sky node in XZ (ground altitude) → soft-consume sky, aim at home.
+    under = tracker.observe(
+        store=g,
+        place=start,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            "fly_xyz": [0.0, 0.02, 1.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert under.mode == "route"
+    assert under.next_id == home.id
+    assert under.hops_left == 1
+
+
 def test_checkpoint_advances_by_world_proximity_without_place_rematch() -> None:
     """Near next node's XYZ → consume checkpoint even if matcher minted a new id."""
     g = InMemoryPlaceGraph()
@@ -424,6 +723,75 @@ def test_checkpoint_advances_by_world_proximity_without_place_rematch() -> None:
     assert second.hops_left == 1
     # Must not replan into a longer outside chain.
     assert second.hops_left < first.hops_left
+
+
+def test_checkpoint_does_not_arrive_by_xz_only_while_high() -> None:
+    """Hovering above a checkpoint's XZ must not consume the hop (need full XYZ)."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 0.02, 2.0],
+        },
+    )
+    mid = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 1.0]},
+    )
+    start = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 0.02, 0.0]},
+    )
+    g.upsert_adjacent(home.id, mid.id, props={"turn": 0.1})
+    g.upsert_adjacent(mid.id, start.id, props={"turn": 0.1})
+
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_arrive_m=0.1,
+            min_turn_degrees=0,
+        ),
+    )
+    tracker._home_place_id = home.id
+    first = tracker.observe(
+        store=g,
+        place=start,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            "fly_xyz": [0.0, 0.02, 0.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert first.mode == "route"
+    assert first.next_id == mid.id
+    assert first.hops_left == 2
+
+    # Same place id / mid XZ, but 0.48 m above → outside 0.1 m XYZ arrive radius.
+    # XZ-only arrival would wrongly consume mid and drop hops to 1.
+    high = tracker.observe(
+        store=g,
+        place=start,
+        signals={
+            "place_label": "outside",
+            "hunger": 0.9,
+            "energy": 0.1,
+            "sugar_smell": 0.0,
+            "fly_xyz": [0.0, 0.5, 1.0],
+            "fly_yaw_deg": 0.0,
+        },
+    )
+    assert high.mode == "route"
+    assert high.next_id == mid.id
+    assert high.hops_left == 2
 
 
 def test_plume_trail_beats_distant_sugar_puddle() -> None:
@@ -1335,6 +1703,61 @@ def test_orbit_stall_escapes_then_clears_home() -> None:
     assert cleared.reason == "orbit_clear"
     assert cleared.mode == "off"
     assert tracker._active_home_id is None
+
+
+def test_orbit_escape_from_altitude_still_descends() -> None:
+    """Orbit crawl at height must keep height/freq descend toward ground home."""
+    g = InMemoryPlaceGraph()
+    home = g.create_place(
+        _view(1),
+        fly_id="fly_a",
+        props={
+            "label": "puddle",
+            "senses": {"sugar": {"value": 0.9}, "opening_strength": {"value": 0.05}},
+            "world_xyz": [0.0, 0.02, 5.0],
+        },
+    )
+    mid = g.create_place(
+        _view(2),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 7.0, 2.5]},
+    )
+    start = g.create_place(
+        _view(3),
+        fly_id="fly_a",
+        props={"label": "outside", "world_xyz": [0.0, 7.0, 0.0]},
+    )
+    g.upsert_adjacent(home.id, mid.id, props={"turn": 0.4})
+    g.upsert_adjacent(mid.id, start.id, props={"turn": 0.4})
+    tracker = RouteHomeTracker(
+        fly_id="fly_a",
+        config=RouteHomeConfig(
+            world_steer=True,
+            world_xyz_vertical=True,
+            world_arrive_m=0.08,
+            orbit_stall_ticks=2,
+            orbit_force_arrive_m=0.2,
+            orbit_escape_ticks=2,
+            orbit_clear_after=4,
+            min_turn_degrees=0,
+            descend_freefall_m=0.5,
+        ),
+    )
+    tracker._home_place_id = home.id
+    signals = {
+        "place_label": "outside",
+        "hunger": 0.9,
+        "energy": 0.08,
+        "sugar_smell": 0.0,
+        "fly_xyz": [0.0, 7.0, 0.0],
+        "fly_yaw_deg": 0.0,
+    }
+    tracker.observe(store=g, place=start, signals=signals)
+    tracker.observe(store=g, place=start, signals=signals)
+    esc = tracker.observe(store=g, place=start, signals=signals)
+    assert esc.reason == "orbit_escape"
+    assert esc.height is not None and esc.height <= 0.45
+    assert esc.frequency is not None and esc.frequency >= 0.55
 
 
 def test_route_observe_crawls_forward_under_commit() -> None:

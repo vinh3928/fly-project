@@ -251,6 +251,20 @@ namespace FlySimulation.Tests.EditMode
             Assert.AreEqual(FlyHomeostasis.MinEnergy, homeo.Energy, 1e-6f);
             Object.DestroyImmediate(go);
         }
+
+        [Test]
+        public void ForceEnergy_SetsClampedEnergyAndHunger()
+        {
+            var go = new GameObject("homeostasis");
+            var homeo = go.AddComponent<FlyHomeostasis>();
+            var config = ExperimentConfiguration.Default();
+            config.InitialEnergy = 1f;
+            homeo.Configure(config);
+            homeo.ForceEnergy(0.42f);
+            Assert.AreEqual(0.42f, homeo.Energy, 1e-5f);
+            Assert.AreEqual(0.58f, homeo.Hunger, 1e-5f);
+            Object.DestroyImmediate(go);
+        }
     }
 
     public sealed class JointTests
@@ -313,12 +327,12 @@ namespace FlySimulation.Tests.EditMode
         }
 
         [Test]
-        public void Default_EnergyCostsAreZero()
+        public void Default_EnergyCostsMatchWalkAndFlight()
         {
             var config = ExperimentConfiguration.Default();
             Assert.AreEqual(0f, config.MetabolismRate, 1e-6f);
-            Assert.AreEqual(0f, config.MovementEnergyCost, 1e-6f);
-            Assert.AreEqual(0f, config.WingEnergyCost, 1e-6f);
+            Assert.AreEqual(0.002f, config.MovementEnergyCost, 1e-6f);
+            Assert.AreEqual(0.005f, config.WingEnergyCost, 1e-6f);
         }
     }
 
@@ -351,6 +365,37 @@ namespace FlySimulation.Tests.EditMode
             SetEpisodeTime(episode, 120f);
             InvokeFixedUpdate(episode);
             Assert.IsFalse(episode.EpisodeActive);
+            Object.DestroyImmediate(go);
+        }
+
+        [Test]
+        public void PhysicsUnstableRestart_PreservesEnergy()
+        {
+            var go = new GameObject("episode_energy");
+            var episode = go.AddComponent<FlyEpisodeManager>();
+            var homeo = go.AddComponent<FlyHomeostasis>();
+            var config = ExperimentConfiguration.Default();
+            config.InitialEnergy = 1f;
+            config.MetabolismRate = 0f;
+            config.MovementEnergyCost = 0f;
+            config.WingEnergyCost = 0f;
+            homeo.Configure(config);
+            homeo.ForceEnergy(0.37f);
+            episode.Configure(config);
+            episode.BindHomeostasis(homeo);
+            episode.StartEpisode();
+            // Fresh start has no carried energy → InitialEnergy.
+            Assert.AreEqual(1f, homeo.Energy, 1e-5f);
+
+            homeo.ForceEnergy(0.37f);
+            episode.EndEpisode("physics_unstable:angular_speed_exceeded");
+            episode.StartEpisode();
+            Assert.AreEqual(0.37f, homeo.Energy, 1e-5f);
+
+            homeo.ForceEnergy(0.22f);
+            episode.EndEpisode("fly_fell");
+            episode.StartEpisode();
+            Assert.AreEqual(1f, homeo.Energy, 1e-5f);
             Object.DestroyImmediate(go);
         }
 
