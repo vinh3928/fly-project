@@ -8,8 +8,8 @@ import numpy as np
 import pytest
 
 from flybrain.memory.place_graph import InMemoryPlaceGraph, observe_place
-from flybrain.phase4 import PATCH_VEC_DIM
 from flybrain.motor.layer import orient_goal
+from flybrain.phase4 import PATCH_VEC_DIM
 from flybrain.thinking.route_home import (
     RouteHomeConfig,
     RouteHomeState,

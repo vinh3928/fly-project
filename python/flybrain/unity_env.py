@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+from packaging.version import InvalidVersion, Version
 
 from flybrain.signals.builder import body_speed
 
@@ -27,11 +28,10 @@ DEFAULT_VISION_SIZE = 64
 _MLAGENTS_VERSION_PATCHED = False
 
 
-def _safe_mlagents_version(raw: object, *, fallback: str) -> "Version":
+def _safe_mlagents_version(raw: object, *, fallback: str) -> Version:
     """Parse a Unity/Python API version; empty or invalid → fallback (never raise)."""
-    from packaging.version import InvalidVersion, Version
 
-    def _finalize(v: "Version") -> "Version":
+    def _finalize(v: Version) -> Version:
         # Handshake only needs major/minor; drop preview/rc noise.
         return Version(f"{v.major}.{v.minor}.{v.micro}")
 

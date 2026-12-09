@@ -1011,9 +1011,7 @@ class RouteHomeTracker:
                 height, frequency, forward_scale = vertical
                 forward = float(np.clip(forward * forward_scale, 0.0, 1.0))
             else:
-                height, frequency = self._descend_toward_home_fallback(
-                    store, home_id, signals
-                )
+                height, frequency = self._descend_toward_home_fallback(store, home_id, signals)
         self._state = RouteHomeState(
             mode=mode,
             turn=turn if mode == "route" else None,
@@ -2095,9 +2093,7 @@ class RouteHomeTracker:
             height, frequency, forward_scale = vertical
             forward = float(np.clip(forward * forward_scale, 0.0, 1.0))
         else:
-            height, frequency = self._descend_toward_home_fallback(
-                store, home_id, signals
-            )
+            height, frequency = self._descend_toward_home_fallback(store, home_id, signals)
         self._state = RouteHomeState(
             mode="route",
             turn=turn,
